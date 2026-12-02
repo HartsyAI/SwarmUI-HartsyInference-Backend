@@ -5,17 +5,23 @@
         <IsTestProject>true</IsTestProject>
         <Nullable>disable</Nullable>
         <ImplicitUsings>disable</ImplicitUsings>
+        <RestoreSources>https://api.nuget.org/v3/index.json</RestoreSources>
     </PropertyGroup>
     <ItemGroup>
         <PackageReference Include="Microsoft.NET.Test.Sdk" Version="17.11.1" />
         <PackageReference Include="xunit" Version="2.9.2" />
         <PackageReference Include="xunit.runner.visualstudio" Version="2.8.2" />
+        <!-- The engine, for the tests that ask it what it does with the specs and requests the extension builds. Same floating reference and feed as the extension. -->
+        <PackageReference Include="HartsyInference" Version="*-*" />
     </ItemGroup>
     <ItemGroup>
-        <!-- Only the path resolvers are compiled here: none has a SwarmUI or engine dependency, so the tests need no SwarmUI build. -->
+        <!-- Only files with no SwarmUI dependency are compiled here, so the tests need no SwarmUI build. -->
         <Compile Include="..\..\Generation\FastFramesGenerator.cs" Link="FastFramesGenerator.cs" />
         <Compile Include="..\..\Generation\LongCatAvatarResolver.cs" Link="LongCatAvatarResolver.cs" />
         <Compile Include="..\..\Generation\LongCatVideoResolver.cs" Link="LongCatVideoResolver.cs" />
         <Compile Include="..\..\Generation\MovieRollResolver.cs" Link="MovieRollResolver.cs" />
+        <Compile Include="..\..\Generation\OvbResolver.cs" Link="OvbResolver.cs" />
+        <!-- Engine types only, no SwarmUI ones. -->
+        <Compile Include="..\..\Generation\OvbGenerator.cs" Link="OvbGenerator.cs" />
     </ItemGroup>
 </Project>

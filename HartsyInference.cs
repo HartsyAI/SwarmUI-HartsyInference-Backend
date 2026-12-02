@@ -90,6 +90,11 @@ public class HartsyInference : Extension
     public static T2IRegisteredParam<string> IrisZResolutionParam;
     public static T2IRegisteredParam<int> IrisZDepthSeedsParam;
 
+    // Open Vision Banana task params: the task builds the release's own prompt (engine OvbPrompts) from what the user typed.
+    public static T2IParamGroup OvbParamGroup;
+    public static T2IRegisteredParam<string> OvbTaskParam;
+    public static T2IRegisteredParam<bool> OvbClassMasksParam;
+
     // Ideogram 4 magic-prompt params (see Generation.Ideogram4MagicPrompt).
     public static T2IParamGroup Ideogram4ParamGroup;
     public static T2IRegisteredParam<bool> Ideogram4MagicPromptParam;
@@ -611,6 +616,29 @@ public class HartsyInference : Extension
             Group: IrisZParamGroup,
             IsAdvanced: true,
             FeatureFlag: "hartsyinference,hartsy_irisz"));
+
+        // Open Vision Banana: one model, several perception tasks, each with a fixed prompt the model was trained on. Toggleable for
+        // the same flag reason as Ideogram 4.
+        OvbParamGroup = new("Open Vision Banana", Toggles: false, Open: true, IsAdvanced: false);
+
+        OvbTaskParam = T2IParamTypes.Register<string>(new(
+            "OVB Task",
+            "What Open Vision Banana does with the Init Image (the photo).\n'prompt' = the prompt reaches the model exactly as typed; it must be one of the release's task prompts.\n'segment' = semantic segmentation: type the classes to find, comma-separated (e.g. person,car,bus,bicycle,dog). The legend prompt is built for you, and the painted map comes back with one black-and-white mask per class.\n'depth' = relative inverse depth (closer is brighter). The prompt is not used.\n'normals' = camera-space surface normals. The prompt is not used.\nSeed 0 is the release's seed and gives the same picture as 'hartsy vision'.",
+            "prompt",
+            Toggleable: true,
+            IgnoreIf: "prompt",
+            Group: OvbParamGroup,
+            FeatureFlag: "hartsyinference,hartsy_ovb",
+            GetValues: _ => [.. Generation.OvbResolver.TaskValues]));
+
+        OvbClassMasksParam = T2IParamTypes.Register<bool>(new(
+            "OVB Class Masks",
+            "For the 'segment' task: also return one mask per class (white where the model painted that class's colour), decoded from the painted map the way 'hartsy vision' decodes it. Off returns the painted map alone.",
+            "true",
+            Toggleable: true,
+            IgnoreIf: "true",
+            Group: OvbParamGroup,
+            FeatureFlag: "hartsyinference,hartsy_ovb"));
 
         // Restore (SeedVR2): one-step restoration/upscale over the generated frames before muxing. The target is an area,
         // not a scale factor. Enabled by toggling the model param on; params are Toggleable for the same flag reason as Ideogram 4.

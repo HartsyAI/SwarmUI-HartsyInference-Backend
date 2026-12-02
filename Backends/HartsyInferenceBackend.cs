@@ -267,6 +267,7 @@ public class HartsyInferenceBackend : AbstractT2IBackend
         // Model-scoped UI flags, granted per selected model by Assets/hartsy-params.js. T2IEngine needs them declared here.
         "hartsy_ideogram4",
         "hartsy_irisz",
+        "hartsy_ovb",
         "hartsy_acestep",
         "hartsy_minimaxmusic",
         "hartsy_wan_animate",
@@ -742,6 +743,7 @@ public class HartsyInferenceBackend : AbstractT2IBackend
                 ModelSupport.Kind.Video => [await GenerateVideo(spec, input, progress, cancel)],
                 ModelSupport.Kind.Music => [await GenerateMusic(spec, input, progress, cancel)],
                 _ when IsIrisZRgbd(input) => await GenerateIrisZRgbd(spec, input, family, progress, cancel),
+                _ when IsOvbTask(input) => await GenerateOvbTask(spec, input, family, progress, cancel),
                 _ => [await GenerateImage(spec, input, family, progress, cancel)],
             };
 
@@ -851,6 +853,58 @@ public class HartsyInferenceBackend : AbstractT2IBackend
             RgbToImage.FromHwcRgb(image.Rgb, image.Width, image.Height),
             RgbToImage.FromHwcRgb(depth.Rgb, depth.Width, depth.Height),
         ];
+    }
+
+    /// <summary>The Open Vision Banana task a request asks for; <see cref="OvbResolver.Task.Prompt"/> for every other model.</summary>
+    private static OvbResolver.Task OvbTaskOf(T2IParamInput input) =>
+        ModelSupport.IsOvb(input.Get(T2IParamTypes.Model)) && input.TryGet(HartsyInference.OvbTaskParam, out string task)
+            ? OvbResolver.TaskOf(task) : OvbResolver.Task.Prompt;
+
+    /// <summary>True when the request asks Open Vision Banana for a segment, depth or normals task.</summary>
+    private static bool IsOvbTask(T2IParamInput input) => OvbTaskOf(input) != OvbResolver.Task.Prompt;
+
+    /// <summary>Open Vision Banana segment, depth or normals: the engine's perception code builds the release's task prompt, runs it
+    /// over the Init Image through this request's image settings, and decodes the painted answer at the photo's size. Segment
+    /// returns the painted map, then one mask per class unless turned off. The restore, upscale and cutout passes are not applied.</summary>
+    private async Task<Image[]> GenerateOvbTask(ModelSpec spec, T2IParamInput input, ModelSupport.Family family,
+        IProgress<StepPreview> progress, CancellationToken cancel)
+    {
+        OvbResolver.Task task = OvbTaskOf(input);
+        ImageRequest request = BuildImageRequest(input, family);
+        EngineImage photo = request.Img2Img?.InitImage
+            ?? throw new SwarmUserErrorException($"HartsyInference: the OVB '{task.ToString().ToLowerInvariant()}' task reads a photo: set it as the Init Image.");
+        int seed = OvbResolver.EngineSeed(input.Get(T2IParamTypes.Seed, -1L), () => Random.Shared.Next());
+        bool masks = input.Get(HartsyInference.OvbClassMasksParam, true);
+        OvbGenerator.Output output = await OvbGenerator.RunAsync(task, request, photo, seed, masks,
+            (taskRequest, token) => _engine.Images.GenerateAsync(spec, taskRequest, progress, token), cancel);
+        HartsyLogs.Info($"Open Vision Banana '{task.ToString().ToLowerInvariant()}' at seed {seed}, {request.Steps} steps, CFG "
+            + $"{request.CfgScale?.ToString(CultureInfo.InvariantCulture)}; prompt sent: {output.Prompt}");
+        input.ExtraMeta["hartsy_ovb_task"] = task.ToString().ToLowerInvariant();
+        input.ExtraMeta["hartsy_ovb_prompt"] = output.Prompt;
+        input.ExtraMeta["hartsy_engine_seed"] = seed;
+        return [.. output.Images.Select(image => RgbToImage.FromHwcRgb(image.Rgb, image.Width, image.Height))];
+    }
+
+    /// <summary>Open Vision Banana's steps and CFG: the engine descriptor's release settings (28 steps, CFG 3.5) where the request is
+    /// still at SwarmUI's generic defaults, else the user's. Null when the descriptor is not available.</summary>
+    private static (int Steps, float Cfg)? OvbSchedule(T2IParamInput input, ModelSupport.Family family)
+    {
+        if (ModelSupport.Describe(input.Get(T2IParamTypes.Model), family) is not ImageModelDescriptor descriptor)
+        {
+            return null;
+        }
+        static double? SwarmDefault(T2IParamType param) =>
+            double.TryParse(param.Default, NumberStyles.Float, CultureInfo.InvariantCulture, out double value) ? value : null;
+        OvbResolver.Setting steps = new(T2IParamTypes.Steps.Type.Name, NullableInt(input, T2IParamTypes.Steps),
+            SwarmDefault(T2IParamTypes.Steps.Type), descriptor.Defaults.Steps);
+        OvbResolver.Setting cfg = new(T2IParamTypes.CFGScale.Type.Name,
+            input.TryGet(T2IParamTypes.CFGScale, out double requestedCfg) ? requestedCfg : null,
+            SwarmDefault(T2IParamTypes.CFGScale.Type), descriptor.Defaults.CfgScale);
+        if (OvbResolver.ReplacedDefaultsNote([steps, cfg]) is string note)
+        {
+            HartsyLogs.Info(note);
+        }
+        return ((int)Math.Round(OvbResolver.Effective(steps)), (float)OvbResolver.Effective(cfg));
     }
 
     /// <summary>Runs a still-image generation and marshals the Engine's RGB result into a SwarmUI image.</summary>
@@ -1487,7 +1541,15 @@ public class HartsyInferenceBackend : AbstractT2IBackend
         // For reference-edit recipes, prompt images are the references: the Init Image comes first, then the prompt images in prompt order.
         bool refEditFamily = (ModelSupport.SupportedFeatures(input.Get(T2IParamTypes.Model)) & ImageFeatures.RefEdit) != 0;
         IReadOnlyList<ControlNetConditioning> controlNets = BuildControlNets(input, out List<(int Index, string UnionType)> unionTypes);
-        return new ImageRequest
+        // Open Vision Banana reads the Init Image only as a reference: its pipeline drops an init image sent under 'auto'.
+        bool ovb = ModelSupport.IsOvb(input.Get(T2IParamTypes.Model));
+        (int Steps, float Cfg)? ovbSchedule = ovb ? OvbSchedule(input, family) : null;
+        string initMode = input.Get(HartsyInference.InitImageModeParam, "auto");
+        if (ovb && initMode == "auto")
+        {
+            initMode = "reference";
+        }
+        ImageRequest request = new ImageRequest
         {
             Prompt = prompt,
             NegativePrompt = input.Get(T2IParamTypes.NegativePrompt),
@@ -1521,7 +1583,7 @@ public class HartsyInferenceBackend : AbstractT2IBackend
             {
                 InitImage = ToEngineImage(initImage),
                 Creativity = input.Get(T2IParamTypes.InitImageCreativity, 0.6),
-                Mode = input.Get(HartsyInference.InitImageModeParam, "auto") switch
+                Mode = initMode switch
                 {
                     "denoise" => Img2ImgMode.Denoise,
                     "reference" => Img2ImgMode.Reference,
@@ -1544,6 +1606,7 @@ public class HartsyInferenceBackend : AbstractT2IBackend
             Extra = BuildImageExtra(input, family, initImage, unionTypes),
             Vram = MapVramOverrides(input),
         };
+        return ovbSchedule is (int steps, float cfgScale) ? request with { Steps = steps, CfgScale = cfgScale } : request;
     }
 
     /// <summary>Per-request swappable-component overrides (VAE + the text encoders the user picked).</summary>
@@ -2853,9 +2916,33 @@ public class HartsyInferenceBackend : AbstractT2IBackend
         return true;
     }
 
+    /// <summary>Refuses an Open Vision Banana request its task cannot run: a negative prompt, a task with no photo, or segment classes
+    /// the legend prompt cannot carry. The engine's feature list refuses the rest (masks, ControlNet, a denoise Init Image Mode).</summary>
+    private static bool ValidateOvb(T2IParamInput input)
+    {
+        OvbResolver.Task task = OvbTaskOf(input);
+        string prompt = input.Get(T2IParamTypes.Prompt) ?? "";
+        int promptImages = input.TryGet(T2IParamTypes.PromptImages, out List<Image> images) && images is not null
+            ? images.Count(i => i is not null) : 0;
+        IReadOnlyList<string> refusals = OvbResolver.Refusals(new OvbResolver.Request(task, prompt,
+            input.Get(T2IParamTypes.NegativePrompt), input.Get(T2IParamTypes.InitImage) is not null, promptImages));
+        string problem = refusals.Count > 0 ? refusals[0]
+            : task == OvbResolver.Task.Segment ? OvbGenerator.SegmentPromptProblem(prompt) : null;
+        if (problem is null)
+        {
+            return true;
+        }
+        input.RefusalReasons.Add($"HartsyInference: {problem}");
+        return false;
+    }
+
     private static bool ValidateImageFeatures(T2IParamInput input, string compat, ModelSupport.Family family)
     {
         if (!ValidateSamplingChoice(input, family))
+        {
+            return false;
+        }
+        if (ModelSupport.IsOvb(input.Get(T2IParamTypes.Model)) && !ValidateOvb(input))
         {
             return false;
         }
