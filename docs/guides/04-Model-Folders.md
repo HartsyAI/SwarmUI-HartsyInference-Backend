@@ -36,6 +36,8 @@ Video models do not share one folder. Each family has its own location. For exam
 
 Some families, such as Lance 3B, are distributed as a folder of sharded files with an `llm_config.json`. Copy the whole folder into the model folder and refresh the list. Do not copy only one of its files.
 
+Open Vision Banana ships as a diffusers folder of shards (`diffusion_pytorch_model-0000N-of-0000M.safetensors` beside its index and `config.json`). Copy the whole folder into `Stable-Diffusion` and keep `ovb` in its name, as the release does (`OVB-4B-zeroshot`, or `OVB-9B-zeroshot/transformer`): the name is how the backend tells it from FLUX.2 Klein. The size comes from the name, or else from the folder's `config.json`. Each shard is listed; pick any one, and the whole set loads. No conversion is needed.
+
 ## Companion files
 
 Some models need a text encoder or VAE in addition to the checkpoint. Check the model's page for the files it needs. Place each file in its matching folder above, then choose it in the Generate tab when SwarmUI asks for it.

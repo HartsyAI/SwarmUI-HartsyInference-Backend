@@ -179,6 +179,11 @@ Into model-family groups:
   is drawn or read, the working size and the depth seed count. They map onto the engine's
   `irisz.*` Extra keys. `rgbd` returns two images: the image, then its depth map, which is a
   second engine request (the `depth` task on the finished image).
+- **`OvbParamGroup`** ("Open Vision Banana") — the task (`prompt`, `segment`, `depth`, `normals`) and
+  whether `segment` also returns one mask per class. `prompt` sends the prompt verbatim; the other
+  tasks build the release's prompt through the engine's `OvbPerception` (for `segment` the prompt is
+  the class list, comma-separated) and return the painted answer at the photo's size. Seed 0 is the
+  release's and matches `hartsy vision`.
 - **`VideoRestoreParamGroup`** ("Restore / Upscale") — SeedVR2 knobs (model, target
   width/height, clip frames, frame overlap, strength). Not named "Video": it runs over a still
   image just as well. This one keeps the plain `"hartsyinference"` flag, because the pass really
@@ -197,7 +202,7 @@ any group left with no visible params, so selecting MusicGen collapses the whole
 `"hartsyinference"` answers "is our backend running", never "can this model use this". The
 model half is a `featureSetChangers` entry (core's hook, also used by SwarmUI-AudioLab and
 SwarmUI-API-Backends) that grants/removes a small set of `hartsy_*` flags from the selected
-model's compat class: `hartsy_ideogram4`, `hartsy_irisz`, `hartsy_acestep`, `hartsy_yue`, `hartsy_wan_animate`,
+model's compat class: `hartsy_ideogram4`, `hartsy_irisz`, `hartsy_ovb`, `hartsy_acestep`, `hartsy_yue`, `hartsy_wan_animate`,
 `hartsy_audio_ref`, `hartsy_refedit_choice`, `hartsy_anima_ref` (the Anima Reference group), and
 `hartsy_reference_size` (Reference Max Pixels, granted to both Anima and MOSS-Image).
 Params then require `"hartsyinference,<flag>"` —
