@@ -237,7 +237,7 @@ public static class ModelClassRegistrations
             Name = "Open Vision Banana 4B",
             StandardWidth = 1024,
             StandardHeight = 1024,
-            IsThisModelOfClass = (model, header) => OvbResolver.SizeOf(model?.RawFilePath, File.Exists) == OvbResolver.Size.B4,
+            IsThisModelOfClass = (model, header) => OvbResolver.SizeOf(model?.RawFilePath, File.Exists, ReadSmallFile) == OvbResolver.Size.B4,
         });
         T2IModelClassSorter.Register(new T2IModelClass
         {
@@ -246,8 +246,23 @@ public static class ModelClassRegistrations
             Name = "Open Vision Banana 9B",
             StandardWidth = 1024,
             StandardHeight = 1024,
-            IsThisModelOfClass = (model, header) => OvbResolver.SizeOf(model?.RawFilePath, File.Exists) == OvbResolver.Size.B9,
+            IsThisModelOfClass = (model, header) => OvbResolver.SizeOf(model?.RawFilePath, File.Exists, ReadSmallFile) == OvbResolver.Size.B9,
         });
+    }
+
+    /// <summary>A small text file's contents, or null when it is missing, unreadable or larger than 64 KiB (the engine's limit
+    /// for a merge manifest). Reads Open Vision Banana's <c>merge_manifest.json</c> and <c>config.json</c>.</summary>
+    internal static string ReadSmallFile(string path)
+    {
+        try
+        {
+            FileInfo info = new(path);
+            return info.Exists && info.Length <= 64 * 1024 ? File.ReadAllText(path) : null;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return null;
+        }
     }
 
     /// <summary>True for an Iris-Z checkpoint of the given build: its header carries the modality embedding at that hidden size, or the file sits in a release folder whose <c>config.json</c> names the variant.</summary>

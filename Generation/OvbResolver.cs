@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
 using System.Linq;
+using System.Text.Json;
 using System.Text.RegularExpressions;
 
 namespace Hartsy.Extensions.HartsyInferenceBackend.Generation;
@@ -10,10 +11,18 @@ namespace Hartsy.Extensions.HartsyInferenceBackend.Generation;
 /// <summary>
 /// Open Vision Banana (FunAILab): full fine-tunes of FLUX.2 [klein] Base 4B and 9B that answer a task prompt about a photo with a
 /// painted image (segmentation, depth, normals). The engine runs them as the <c>open-vision-banana-4b</c> / <c>-9b</c> variants of
-/// its <c>flux2</c> recipe. No tensor tells them from their Klein base, so a checkpoint is matched by name, with the engine's own
-/// rule (<c>Flux2Variants.OpenVisionBanana4B.FilenameTokenSets</c> through <c>CheckpointProbe.FileNames</c>): one name must carry
-/// both <c>ovb</c> and the size as whole tokens. The names are the file's own, the folder of a shard set, and that folder's parent
-/// when the parent is a diffusers pipeline folder (it holds <c>model_index.json</c>).
+/// its <c>flux2</c> recipe. No tensor tells them from their Klein base, so a checkpoint is matched the way the engine's variant
+/// resolver matches it with no hint, in the same order:
+/// <list type="number">
+/// <item>The release's own <c>merge_manifest.json</c> beside the file, whose <c>format</c> is
+/// <c>open_visionbanana.diffusers_transformer_merge.v1</c> (<c>Flux2Variants.OpenVisionBananaManifestFormat</c>). Every release
+/// checkpoint folder on Hugging Face, <c>final_models/{4B,9B}/zeroshot/checkpoint-.../transformer/</c>, carries one. The engine
+/// sizes it from the weights; here the <c>config.json</c> beside it gives the same hidden size (attention heads x head dim:
+/// 3072 for 4B, 4096 for 9B).</item>
+/// <item>Its name (<c>Flux2Variants.OpenVisionBanana4B.FilenameTokenSets</c> through <c>CheckpointProbe.FileNames</c>): one name
+/// must carry both <c>ovb</c> and the size as whole tokens. The names are the file's own, the folder of a shard set, and that
+/// folder's parent when the parent is a diffusers pipeline folder (it holds <c>model_index.json</c>).</item>
+/// </list>
 /// </summary>
 /// <remarks>No SwarmUI or engine types: <c>tests/SwarmUI-HartsyInference.Tests</c> compiles this file alone, so every decision the
 /// backend makes about OVB lives here and the backend only reads its parameters into these calls.</remarks>
@@ -43,6 +52,12 @@ public static class OvbResolver
 
     /// <summary>The release's CFG scale, used when the engine's descriptor for the model is not available.</summary>
     public const double ReleaseCfg = 3.5;
+
+    /// <summary>The <c>format</c> of the release's <c>merge_manifest.json</c> (<c>Flux2Variants.OpenVisionBananaManifestFormat</c>).</summary>
+    public const string ManifestFormat = "open_visionbanana.diffusers_transformer_merge.v1";
+
+    /// <summary>The manifest's file name (<c>CheckpointProbe.MergeManifestFileName</c>).</summary>
+    public const string ManifestFileName = "merge_manifest.json";
 
     /// <summary>The engine's file-name token separators (<c>ModelVariantResolver.Tokenize</c>).</summary>
     private static readonly char[] TokenSeparators = ['-', '_', '.', ' '];
@@ -90,7 +105,8 @@ public static class OvbResolver
     public static string NameOf(TaskKind task) => task.ToString().ToLowerInvariant();
 
     /// <summary>The model class for <paramref name="path"/>, or null when it is not an Open Vision Banana file.</summary>
-    public static string ClassIdOf(string path, Func<string, bool> fileExists = null) => ClassIdOf(SizeOf(path, fileExists));
+    public static string ClassIdOf(string path, Func<string, bool> fileExists = null, Func<string, string> readFile = null) =>
+        ClassIdOf(SizeOf(path, fileExists, readFile));
 
     /// <summary>The model class for a size, or null for <see cref="Size.None"/>.</summary>
     public static string ClassIdOf(Size size) => size switch
@@ -131,10 +147,19 @@ public static class OvbResolver
         return names;
     }
 
-    /// <summary>The build <paramref name="path"/> is by the engine's rule: one of <see cref="NamesOf"/> holds <c>ovb</c> and
-    /// <c>4b</c> (or <c>9b</c>) as whole tokens. A token in the file name and another in its folder do not add up.</summary>
-    public static Size SizeOf(string path, Func<string, bool> fileExists = null)
+    /// <summary>The build <paramref name="path"/> is by the engine's rule: the release's manifest beside it, sized by the
+    /// <c>config.json</c> there; else one of <see cref="NamesOf"/> holding <c>ovb</c> and <c>4b</c> (or <c>9b</c>) as whole tokens. A
+    /// token in the file name and another in its folder do not add up.</summary>
+    /// <param name="path">The checkpoint file.</param>
+    /// <param name="fileExists">Answers whether a file exists (the pipeline folder's <c>model_index.json</c>); null: none does.</param>
+    /// <param name="readFile">A small file's text, or null when it is missing or unreadable (the manifest and <c>config.json</c>);
+    /// null reads nothing.</param>
+    public static Size SizeOf(string path, Func<string, bool> fileExists = null, Func<string, string> readFile = null)
     {
+        if (ManifestSize(path, readFile) is Size byManifest)
+        {
+            return byManifest;
+        }
         bool b4 = false, b9 = false;
         foreach (string name in NamesOf(path, fileExists))
         {
@@ -148,6 +173,62 @@ public static class OvbResolver
         return b4 == b9 ? Size.None : b4 ? Size.B4 : Size.B9;
     }
 
+    /// <summary>The size the release's manifest beside <paramref name="path"/> gives, with the <c>config.json</c> there; null when
+    /// there is no OVB manifest (the name rule then decides), <see cref="Size.None"/> when the config names neither size.</summary>
+    private static Size? ManifestSize(string path, Func<string, string> readFile)
+    {
+        if (readFile is null || string.IsNullOrWhiteSpace(path)
+            || !string.Equals(Path.GetExtension(path), ".safetensors", StringComparison.OrdinalIgnoreCase))
+        {
+            return null;
+        }
+        string folder = Path.GetDirectoryName(path);
+        if (string.IsNullOrEmpty(folder) || !string.Equals(JsonString(readFile(Path.Combine(folder, ManifestFileName)), "format"), ManifestFormat, StringComparison.OrdinalIgnoreCase))
+        {
+            return null;
+        }
+        string config = readFile(Path.Combine(folder, "config.json"));
+        long? heads = JsonNumber(config, "num_attention_heads"), headDim = JsonNumber(config, "attention_head_dim");
+        return (heads * headDim) switch
+        {
+            3072 => Size.B4,
+            4096 => Size.B9,
+            _ => Size.None,
+        };
+    }
+
+    /// <summary>A top-level string field of a JSON object, or null when the text is missing, malformed or has no such string.</summary>
+    private static string JsonString(string json, string field)
+    {
+        using JsonDocument document = Parse(json);
+        return document?.RootElement.ValueKind == JsonValueKind.Object && document.RootElement.TryGetProperty(field, out JsonElement value)
+            && value.ValueKind == JsonValueKind.String ? value.GetString() : null;
+    }
+
+    /// <summary>A top-level whole-number field of a JSON object, or null.</summary>
+    private static long? JsonNumber(string json, string field)
+    {
+        using JsonDocument document = Parse(json);
+        return document?.RootElement.ValueKind == JsonValueKind.Object && document.RootElement.TryGetProperty(field, out JsonElement value)
+            && value.ValueKind == JsonValueKind.Number && value.TryGetInt64(out long number) ? number : null;
+    }
+
+    private static JsonDocument Parse(string json)
+    {
+        if (string.IsNullOrWhiteSpace(json))
+        {
+            return null;
+        }
+        try
+        {
+            return JsonDocument.Parse(json);
+        }
+        catch (JsonException)
+        {
+            return null;
+        }
+    }
+
     /// <summary>The OVB build a SwarmUI model is, or <see cref="Size.None"/>: its class when it is an OVB class, else its file
     /// name when core gave it the matching Klein class (a single-file conversion) or no class at all. This is the one rule the
     /// backend, the variant hint and the gen page's task params all follow.</summary>
@@ -155,7 +236,9 @@ public static class OvbResolver
     /// <param name="compatId">The model's compat class id, or null.</param>
     /// <param name="path">The model's file.</param>
     /// <param name="fileExists">Answers whether a file exists, for the pipeline folder's <c>model_index.json</c>.</param>
-    public static Size ModelSize(string classId, string compatId, string path, Func<string, bool> fileExists = null)
+    /// <param name="readFile">A small file's text, for the release's manifest and <c>config.json</c>.</param>
+    public static Size ModelSize(string classId, string compatId, string path, Func<string, bool> fileExists = null,
+        Func<string, string> readFile = null)
     {
         if (string.Equals(classId, Class4B, StringComparison.OrdinalIgnoreCase))
         {
@@ -165,7 +248,7 @@ public static class OvbResolver
         {
             return Size.B9;
         }
-        Size named = SizeOf(path, fileExists);
+        Size named = SizeOf(path, fileExists, readFile);
         return compatId switch
         {
             null => named,

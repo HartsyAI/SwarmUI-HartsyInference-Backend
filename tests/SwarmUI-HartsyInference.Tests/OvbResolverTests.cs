@@ -73,6 +73,55 @@ public sealed class OvbResolverTests
         Assert.Equal(OvbResolver.Size.None, OvbResolver.SizeOf(path, Having()));
     }
 
+    // The layouts that exist: the catalog download, the release as published on Hugging Face, and a copy keeping its transformer folder.
+    private const string Catalog4B = "Models/Stable-Diffusion/OpenVisionBanana/OVB-4B-zeroshot/diffusion_pytorch_model-00001-of-00002.safetensors";
+    private const string Release4B = "Models/Stable-Diffusion/Open-Vision-Banana/final_models/4B/zeroshot/checkpoint-87500-95000-w25/transformer/diffusion_pytorch_model-00001-of-00002.safetensors";
+    private const string Release9B = "Models/Stable-Diffusion/Open-Vision-Banana/final_models/9B/zeroshot/checkpoint-coco86750-w25/transformer/diffusion_pytorch_model-00001-of-00004.safetensors";
+    private const string Copy9B = "Models/Stable-Diffusion/OpenVisionBanana/OVB-9B-zeroshot/transformer/diffusion_pytorch_model-00001-of-00004.safetensors";
+    private const string Manifest = "{\"format\": \"open_visionbanana.diffusers_transformer_merge.v1\", \"method\": \"convex_weighted_average\"}";
+
+    /// <summary>The release's transformer config for a hidden size: Klein 4B is 24 heads x 128, Klein 9B 32 x 128.</summary>
+    private static string Config(int heads) =>
+        "{\"_class_name\": \"Flux2Transformer2DModel\", \"attention_head_dim\": 128, \"num_attention_heads\": " + heads + ", \"num_layers\": 5}";
+
+    /// <summary>A reader over <paramref name="files"/> (path, text), compared with either slash; null for any other path.</summary>
+    private static Func<string, string> Reading(params (string Path, string Text)[] files) =>
+        path => files.FirstOrDefault(f => string.Equals(f.Path.Replace('\\', '/'), path.Replace('\\', '/'), StringComparison.OrdinalIgnoreCase)).Text;
+
+    private static string Beside(string shard, string file) => Path.Combine(Path.GetDirectoryName(shard), file);
+
+    [Fact]
+    public void TheCatalogDownloadFolderIsOvbByItsName()
+    {
+        Assert.Equal(OvbResolver.Size.B4, OvbResolver.SizeOf(Catalog4B, Having(), Reading((Beside(Catalog4B, "config.json"), Config(24)))));
+    }
+
+    [Theory]
+    [InlineData(Release4B, 24, OvbResolver.Size.B4)]
+    [InlineData(Release9B, 32, OvbResolver.Size.B9)]
+    [InlineData(Copy9B, 32, OvbResolver.Size.B9)]
+    public void TheReleaseFolderAsPublishedIsOvbByItsManifestAndSizedByItsConfig(string shard, int heads, OvbResolver.Size size)
+    {
+        Func<string, string> read = Reading((Beside(shard, "merge_manifest.json"), Manifest), (Beside(shard, "config.json"), Config(heads)));
+        Assert.Equal(size, OvbResolver.SizeOf(shard, Having(), read));
+        Assert.Equal(size, OvbResolver.ModelSize(classId: null, compatId: null, shard, Having(), read));
+    }
+
+    [Theory]
+    // Without the manifest no name carries "ovb": the shard folder is "transformer" and its parent holds no model_index.json.
+    [InlineData(Release4B, null, 24)]
+    [InlineData(Copy9B, null, 32)]
+    // Another merge script's manifest, or a malformed one, names nothing.
+    [InlineData(Release4B, "{\"format\": \"someone_else.merge.v2\"}", 24)]
+    [InlineData(Release9B, "{ not json", 32)]
+    // The release's manifest with a config naming neither Klein size.
+    [InlineData(Release4B, "{\"format\": \"open_visionbanana.diffusers_transformer_merge.v1\"}", 48)]
+    public void WithoutTheReleaseManifestATransformerFolderIsNotOvb(string shard, string manifest, int heads)
+    {
+        Func<string, string> read = Reading((Beside(shard, "merge_manifest.json"), manifest), (Beside(shard, "config.json"), Config(heads)));
+        Assert.Equal(OvbResolver.Size.None, OvbResolver.SizeOf(shard, Having(), read));
+    }
+
     [Fact]
     public void TheNamesAreTheFileTheShardFolderAndThePipelineFolder()
     {
