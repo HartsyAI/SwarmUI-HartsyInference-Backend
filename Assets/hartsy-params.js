@@ -52,6 +52,12 @@ const HartsyParamConfig = {
             test: (compat, model) => compat === 'iris-z' || /iris[-_ ]?z/i.test(model),
         },
         {
+            flag: 'hartsy_ovb',
+            // OVB shares its Klein base's compat class, so only the backend's own rule (ModelSupport.IsOvb, sent as
+            // HartsyInferenceGetModelFeatures' `ovb`) tells it apart. Nothing is guessed here: the params appear once it answers.
+            test: (compat, model, features, info) => !!(info && info.ovb),
+        },
+        {
             flag: 'hartsy_wan_animate',
             // Animate shares Wan's compat classes; the engine's variant resolver tells it apart from the weights
             // and metadata. The filename guess only covers the moment before that answer arrives.
@@ -78,7 +84,7 @@ const HartsyParamConfig = {
     },
 
     /** Flags the current model should have. */
-    activeFlags(compatClass, modelName, features) {
+    activeFlags(compatClass, modelName, features, info) {
         if (!compatClass) {
             return [];
         }
@@ -89,7 +95,7 @@ const HartsyParamConfig = {
             flags.push(exact);
         }
         for (let rule of this.fileFlags) {
-            if (rule.test(compatClass, model, features)) {
+            if (rule.test(compatClass, model, features, info)) {
                 flags.push(rule.flag);
             }
         }
@@ -110,8 +116,17 @@ const HartsyModelFeatures = {
     /** Keys with a request in flight, so a burst of revisions sends one. */
     pending: {},
 
+    /** "model|class" -> the rest of the answer the flag rules read (`ovb`), stored beside the features. */
+    infoByModel: {},
+
     key(modelName, arch) {
         return `${modelName}|${arch}`;
+    },
+
+    /** The model's extra answer ({ ovb }), or null when not fetched yet. */
+    info(modelName, arch) {
+        let key = this.key(modelName, arch);
+        return modelName && key in this.infoByModel ? this.infoByModel[key] : null;
     },
 
     /** The model's features, or null when not fetched yet (callers fall back to the per-class map). */
@@ -133,6 +148,7 @@ const HartsyModelFeatures = {
                 return;
             }
             this.byModel[key] = data.features;
+            this.infoByModel[key] = { ovb: !!data.ovb };
             reviseBackendFeatureSet();
         }, 0, () => { delete this.pending[key]; });
     },
@@ -455,7 +471,8 @@ featureSetChangers.push(() => {
     }
     HartsyModelDefaults.showPlaceholders(defaults);
     HartsyCoreGating.apply(compat, !hasAnyComfyBackend(), modelFeatures);
-    let active = HartsyParamConfig.activeFlags(currentModelHelper.curCompatClass, currentModelHelper.curModel, modelFeatures);
+    let modelInfo = hartsyUp ? HartsyModelFeatures.info(currentModelHelper.curModel, currentModelHelper.curArch) : null;
+    let active = HartsyParamConfig.activeFlags(currentModelHelper.curCompatClass, currentModelHelper.curModel, modelFeatures, modelInfo);
     let inactive = HartsyParamConfig.allFlags.filter(f => !active.includes(f));
     return [active, inactive];
 });

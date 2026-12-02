@@ -51,6 +51,7 @@ public static class ModelSupport
         ["flux-2-klein-9b"] = new("flux2", Kind.Image),
         // Iris-Z (extension-registered class; FLUX non-commercial licence) is two variants of the Engine's flux2 recipe, told apart by the weights.
         [ModelClassRegistrations.IrisZCompatClassId] = new("flux2", Kind.Image),
+        // Open Vision Banana (extension-registered class; FLUX non-commercial licence): two more variants of the flux2 recipe, named by the class.
         // Core owns the FLUX.3 Klein and MOSS-Image classes: mapped here, never re-registered.
         [T2IModelClassSorter.CompatFlux3ImageKlein.ID] = new("flux3", Kind.Image),
         [T2IModelClassSorter.CompatMossImage.ID] = new("moss-image", Kind.Image),
@@ -145,6 +146,19 @@ public static class ModelSupport
         }
         return model?.ModelClass?.CompatClass?.ID;
     }
+
+    /// <summary>Which Open Vision Banana build <paramref name="model"/> is, or <see cref="OvbResolver.Size.None"/>: see
+    /// <see cref="OvbResolver.ModelSize"/>, the one rule the backend, the variant hint and the gen page's task params share.</summary>
+    public static OvbResolver.Size OvbSizeOf(T2IModel model) =>
+        OvbResolver.ModelSize(model?.ModelClass?.ID, model?.ModelClass?.CompatClass?.ID, model?.RawFilePath, File.Exists,
+        ModelClassRegistrations.ReadSmallFile, ModelClassRegistrations.ReadSafetensorsHeader);
+
+    /// <summary>True when <paramref name="model"/> is Open Vision Banana (<see cref="OvbSizeOf"/>).</summary>
+    public static bool IsOvb(T2IModel model) => OvbSizeOf(model) != OvbResolver.Size.None;
+
+    /// <summary>The engine variant an Open Vision Banana model runs as, or null for any other model. Sent as the spec's variant
+    /// hint, which outranks the base class core may have given a single-file conversion.</summary>
+    private static string OvbVariantOf(T2IModel model) => OvbResolver.ClassIdOf(OvbSizeOf(model));
 
     /// <summary>True when the Engine can drive <paramref name="compatClass"/>: it is mapped to a family with a registered recipe (music descriptors are always registered).</summary>
     public static bool IsArchitectureSupported(string compatClass)
@@ -743,7 +757,7 @@ public static class ModelSupport
             LocalPath = localPath,
             // The model class carries what the checkpoint cannot: a user-picked or modelspec-stamped variant
             // (qwen-image-edit). The engine ignores a class that names no variant of the family.
-            Variant = model.ModelClass?.ID,
+            Variant = OvbVariantOf(model) ?? model.ModelClass?.ID,
             Catalog = new CatalogEntry
             {
                 Id = familyId,

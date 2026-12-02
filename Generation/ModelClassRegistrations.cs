@@ -49,6 +49,7 @@ public static class ModelClassRegistrations
     /// <summary>Iris-Z-big model class ID (FLUX.2 Dev fine-tune).</summary>
     public const string IrisZBigClassId = "iris-z-big";
 
+
     /// <summary>Registers every extension-owned model class. Call once, at pre-init, and only for classes core does not define: <c>T2IModelClassSorter.Register</c> and <c>RegisterCompat</c> use <c>Dictionary.Add</c>, so re-registering an ID throws.</summary>
     public static void RegisterAll()
     {
@@ -61,6 +62,7 @@ public static class ModelClassRegistrations
         // MusicGen and YuE belong to AudioLab, not SwarmUI-native music classes. Core owns ace-step-1_5 and minimax-music-3.
         RegisterFLite();
         RegisterIrisZ();
+        RegisterOpenVisionBanana();
         // Core registers Qwen-Image 2.1 (compat, model and VAE classes) and Mage-Flow (compat and model classes), so nothing is added here.
     }
 
@@ -217,6 +219,83 @@ public static class ModelClassRegistrations
             StandardHeight = 1024,
             IsThisModelOfClass = (model, header) => IsIrisZ(model, header, "big", 6144),
         });
+    }
+
+    /// <summary>Open Vision Banana 4B and 9B (FunAILab/Open-Vision-Banana, FLUX non-commercial licence). The release is a diffusers
+    /// shard folder: its keys use diffusers names, which core's FLUX.2 detectors do not read, so core leaves the shards unclassed and
+    /// these classes take them by name (<see cref="OvbResolver.SizeOf"/>, the engine's rule). Every shard of the folder is claimed,
+    /// since the engine opens the whole set from any one. The class ids are the engine's variant ids, so the class is also the
+    /// variant hint. Each shares its Klein base's compat class: OVB is a full fine-tune of it, so Klein LoRAs list as compatible and
+    /// the engine's FLUX.2 family serves it. A single-file conversion core classes as FLUX.2 Klein is recognised by name in
+    /// <see cref="ModelSupport.IsOvb"/>.</summary>
+    private static void RegisterOpenVisionBanana()
+    {
+        T2IModelClassSorter.Register(new T2IModelClass
+        {
+            ID = OvbResolver.Class4B,
+            CompatClass = T2IModelClassSorter.CompatFlux2Klein4B,
+            Name = "Open Vision Banana 4B",
+            StandardWidth = 1024,
+            StandardHeight = 1024,
+            IsThisModelOfClass = (model, header) => OvbResolver.SizeOf(model?.RawFilePath, File.Exists, ReadSmallFile, HeaderReader(model, header)) == OvbResolver.Size.B4,
+        });
+        T2IModelClassSorter.Register(new T2IModelClass
+        {
+            ID = OvbResolver.Class9B,
+            CompatClass = T2IModelClassSorter.CompatFlux2Klein9B,
+            Name = "Open Vision Banana 9B",
+            StandardWidth = 1024,
+            StandardHeight = 1024,
+            IsThisModelOfClass = (model, header) => OvbResolver.SizeOf(model?.RawFilePath, File.Exists, ReadSmallFile, HeaderReader(model, header)) == OvbResolver.Size.B9,
+        });
+    }
+
+    /// <summary>A small text file's contents, or null when it is missing, unreadable or larger than 1 MiB. Reads Open Vision Banana's
+    /// <c>merge_manifest.json</c> (the resolver applies the engine's 64 KiB manifest limit), its shard index and <c>config.json</c>.</summary>
+    internal static string ReadSmallFile(string path)
+    {
+        try
+        {
+            FileInfo info = new(path);
+            return info.Exists && info.Length <= 1024 * 1024 ? File.ReadAllText(path) : null;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return null;
+        }
+    }
+
+    /// <summary>A header reader for the class predicates: the header SwarmUI already parsed for <paramref name="model"/>'s own file, and
+    /// <see cref="ReadSafetensorsHeader"/> for another shard of its set.</summary>
+    private static Func<string, string> HeaderReader(T2IModel model, JObject header) =>
+        path => header is not null && string.Equals(path, model?.RawFilePath, StringComparison.OrdinalIgnoreCase)
+            ? header.ToString(Newtonsoft.Json.Formatting.None) : ReadSafetensorsHeader(path);
+
+    /// <summary>A safetensors file's JSON header (the 8-byte little-endian length, then that many bytes), or null when it is missing,
+    /// unreadable or declares more than 64 MiB (the engine's <c>CheckpointProbe</c> limit). Reads no tensor data.</summary>
+    internal static string ReadSafetensorsHeader(string path)
+    {
+        try
+        {
+            using FileStream stream = new(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
+            Span<byte> lengthBytes = stackalloc byte[8];
+            if (stream.Read(lengthBytes) != 8)
+            {
+                return null;
+            }
+            long length = BitConverter.ToInt64(lengthBytes);
+            if (length <= 0 || length > 64L * 1024 * 1024 || length > stream.Length - 8)
+            {
+                return null;
+            }
+            byte[] header = new byte[length];
+            stream.ReadExactly(header);
+            return System.Text.Encoding.UTF8.GetString(header);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or EndOfStreamException)
+        {
+            return null;
+        }
     }
 
     /// <summary>True for an Iris-Z checkpoint of the given build: its header carries the modality embedding at that hidden size, or the file sits in a release folder whose <c>config.json</c> names the variant.</summary>

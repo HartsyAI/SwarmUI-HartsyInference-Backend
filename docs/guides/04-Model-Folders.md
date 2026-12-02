@@ -36,6 +36,15 @@ Video models do not share one folder. Each family has its own location. For exam
 
 Some families, such as Lance 3B, are distributed as a folder of sharded files with an `llm_config.json`. Copy the whole folder into the model folder and refresh the list. Do not copy only one of its files.
 
+Open Vision Banana ships as a diffusers folder of shards (`diffusion_pytorch_model-0000N-of-0000M.safetensors` beside their index, `config.json` and `merge_manifest.json`). Its weights have FLUX.2 Klein's shape, so the backend recognises it the way the engine does. The weights decide whether it is the 4B or the 9B, and a signature beside them says it is OVB rather than plain Klein. Any of these works:
+
+- **The release folder as downloaded.** Copy the checkpoint's `transformer` folder with everything in it, for example `Stable-Diffusion/Open-Vision-Banana/final_models/4B/zeroshot/checkpoint-87500-95000-w25/transformer/` (or the 9B's `checkpoint-coco86750-w25/transformer/`). Its `merge_manifest.json` (format `open_visionbanana.diffusers_transformer_merge.v1`) lists the shards and marks them as OVB. Keep it beside them. The parent folders can have any names.
+- **The engine's own download** (`OpenVisionBanana/OVB-4B-zeroshot/`) works as it is: newer engines fetch the manifest with the shards, and the folder's name says OVB in either case.
+- **A folder named for it.** Shards copied without their manifest must sit in a folder whose name carries `ovb` and the size as whole words, split on `-`, `_`, `.` or spaces: `OVB-4B-zeroshot`, `ovb_9b`.
+- **A single file** must carry them in its own name: `ovb-4b.safetensors`.
+
+The manifest marks only the files it lists, so a plain Klein file copied beside it stays Klein. `ovb` in a folder and `4b` in a file name do not add up. A file's folder counts only for a set of shards, and a folder above the shard folder counts only when it holds `model_index.json`. The size in a name must match the weights: `ovb-9b` on Klein 4B weights is not OVB. Each shard is listed as Open Vision Banana 4B or 9B; pick any one, and the whole set loads. No conversion is needed. OVB shares its Klein base's compat class, so Klein LoRAs list as compatible.
+
 ## Companion files
 
 Some models need a text encoder or VAE in addition to the checkpoint. Check the model's page for the files it needs. Place each file in its matching folder above, then choose it in the Generate tab when SwarmUI asks for it.

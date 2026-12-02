@@ -248,6 +248,8 @@ public static class HartsyInferenceWebAPI
             }),
             ["variant"] = recipe?.VariantId,
             ["variant_source"] = recipe?.VariantSource?.ToString().ToLowerInvariant(),
+            // The backend's own Open Vision Banana rule, so the gen page shows the task params exactly where the backend runs them.
+            ["ovb"] = ModelSupport.IsOvb(model),
         };
     }
 

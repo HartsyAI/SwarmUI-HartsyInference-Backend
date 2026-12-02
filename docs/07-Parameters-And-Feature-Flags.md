@@ -179,6 +179,18 @@ Into model-family groups:
   is drawn or read, the working size and the depth seed count. They map onto the engine's
   `irisz.*` Extra keys. `rgbd` returns two images: the image, then its depth map, which is a
   second engine request (the `depth` task on the finished image).
+- **`OvbParamGroup`** ("Open Vision Banana") — the task (`prompt`, `segment`, `depth`, `normals`) and
+  whether `segment` also returns one mask per class. `prompt` sends the prompt verbatim; the other
+  tasks build the release's prompt through the engine's `OvbPerception` (for `segment` the prompt is
+  the class list, comma-separated) and return the painted answer at the photo's size. Seed 0 is the
+  release's and matches `hartsy vision`. The image metadata's `hartsy_ovb_outputs` says which output
+  is which (`painted segment | mask: person | ...`). A task does not run Remove Background, a
+  refiner-less Refiner Upscale, the restore model or SeedVR, so it refuses them (the `prompt` task runs
+  them); seamless tiling is refused on every task.
+  Steps and CFG: SwarmUI's defaults (Steps 20, CFG Scale 7) are replaced by the release's 28 and 3.5,
+  and the saved metadata shows the values that ran. SwarmUI sends its defaults whether or not you
+  typed them, so a deliberate 20 steps or CFG 7 is replaced too; use 19 or 21 steps, or CFG 6.9 or 7.1.
+  Any other value is kept.
 - **`VideoRestoreParamGroup`** ("Restore / Upscale") — SeedVR2 knobs (model, target
   width/height, clip frames, frame overlap, strength). Not named "Video": it runs over a still
   image just as well. This one keeps the plain `"hartsyinference"` flag, because the pass really
@@ -197,9 +209,11 @@ any group left with no visible params, so selecting MusicGen collapses the whole
 `"hartsyinference"` answers "is our backend running", never "can this model use this". The
 model half is a `featureSetChangers` entry (core's hook, also used by SwarmUI-AudioLab and
 SwarmUI-API-Backends) that grants/removes a small set of `hartsy_*` flags from the selected
-model's compat class: `hartsy_ideogram4`, `hartsy_irisz`, `hartsy_acestep`, `hartsy_yue`, `hartsy_wan_animate`,
+model's compat class: `hartsy_ideogram4`, `hartsy_irisz`, `hartsy_ovb`, `hartsy_acestep`, `hartsy_yue`, `hartsy_wan_animate`,
 `hartsy_audio_ref`, `hartsy_refedit_choice`, `hartsy_anima_ref` (the Anima Reference group), and
-`hartsy_reference_size` (Reference Max Pixels, granted to both Anima and MOSS-Image).
+`hartsy_reference_size` (Reference Max Pixels, granted to both Anima and MOSS-Image). `hartsy_ovb` is the
+exception: OVB shares its Klein base's compat class, so the flag follows the `ovb` field of
+`HartsyInferenceGetModelFeatures`, which is the backend's own rule (`ModelSupport.IsOvb`).
 Params then require `"hartsyinference,<flag>"` —
 comma is **AND**. Every such flag must also be in `HartsyInferenceBackend.DeclaredFeatures`, or
 the generation is refused with a message naming no param; `WarnOnUndeclaredFeatureFlags` checks
