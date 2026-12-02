@@ -183,7 +183,7 @@ public static class OvbResolver
             return null;
         }
         string folder = Path.GetDirectoryName(path);
-        if (string.IsNullOrEmpty(folder) || !string.Equals(JsonString(readFile(Path.Combine(folder, ManifestFileName)), "format"), ManifestFormat, StringComparison.OrdinalIgnoreCase))
+        if (string.IsNullOrEmpty(folder) || !string.Equals(JsonString(readFile(Path.Combine(folder, ManifestFileName)), "format"), ManifestFormat, StringComparison.Ordinal))
         {
             return null;
         }

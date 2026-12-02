@@ -192,6 +192,15 @@ public sealed class OvbEngineTests
             {
                 Assert.Equal(engineSays, ours.ToString());
             }
+            // What a SwarmUI request carries: the class id the extension gave the model, as ModelSpec.Variant. On any engine, the
+            // published one included, that hint selects the OVB child of the Klein base the weights match, so the extension's
+            // answer is the one that runs; a model the extension does not class as OVB sends no OVB hint.
+            if (OvbResolver.ClassIdOf(ours) is string classId)
+            {
+                ResolvedModelVariant hinted = ModelVariantResolver.Classify(Flux2Variants.Catalog, CheckpointProbe.Read(shard), [classId]);
+                Assert.Equal(classId, hinted.Id);
+                Assert.Equal(ModelVariantSource.CallerHint, hinted.Source);
+            }
         }
         finally
         {

@@ -113,6 +113,10 @@ public sealed class OvbResolverTests
     [InlineData(Copy9B, null, 32)]
     // Another merge script's manifest, or a malformed one, names nothing.
     [InlineData(Release4B, "{\"format\": \"someone_else.merge.v2\"}", 24)]
+    // The format is matched exactly, as the engine matches it.
+    [InlineData(Release4B, "{\"format\": \"OPEN_VISIONBANANA.DIFFUSERS_TRANSFORMER_MERGE.V1\"}", 24)]
+    [InlineData(Release4B, "{\"format\": \"open_visionbanana.diffusers_transformer_merge.v2\"}", 24)]
+    [InlineData(Release4B, "[\"open_visionbanana.diffusers_transformer_merge.v1\"]", 24)]
     [InlineData(Release9B, "{ not json", 32)]
     // The release's manifest with a config naming neither Klein size.
     [InlineData(Release4B, "{\"format\": \"open_visionbanana.diffusers_transformer_merge.v1\"}", 48)]
