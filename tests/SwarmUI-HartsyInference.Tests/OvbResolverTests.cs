@@ -78,7 +78,17 @@ public sealed class OvbResolverTests
     private const string Release4B = "Models/Stable-Diffusion/Open-Vision-Banana/final_models/4B/zeroshot/checkpoint-87500-95000-w25/transformer/diffusion_pytorch_model-00001-of-00002.safetensors";
     private const string Release9B = "Models/Stable-Diffusion/Open-Vision-Banana/final_models/9B/zeroshot/checkpoint-coco86750-w25/transformer/diffusion_pytorch_model-00001-of-00004.safetensors";
     private const string Copy9B = "Models/Stable-Diffusion/OpenVisionBanana/OVB-9B-zeroshot/transformer/diffusion_pytorch_model-00001-of-00004.safetensors";
-    private const string Manifest = "{\"format\": \"open_visionbanana.diffusers_transformer_merge.v1\", \"method\": \"convex_weighted_average\"}";
+    /// <summary>A release-shaped manifest: the format and the shards it lists (both releases' shard names, as tests use either).</summary>
+    private const string Manifest = "{\"format\": \"open_visionbanana.diffusers_transformer_merge.v1\", \"method\": \"convex_weighted_average\", "
+        + "\"shards\": [{\"name\": \"diffusion_pytorch_model-00001-of-00002.safetensors\"}, {\"name\": \"diffusion_pytorch_model-00002-of-00002.safetensors\"}, "
+        + "{\"name\": \"diffusion_pytorch_model-00001-of-00004.safetensors\"}, {\"name\": \"diffusion_pytorch_model-00002-of-00004.safetensors\"}]}";
+
+    /// <summary>A safetensors header holding <c>x_embedder.weight</c> at the given hidden size, as the backend's header reader returns it.</summary>
+    private static string Header(long hidden) =>
+        "{\"x_embedder.weight\": {\"dtype\": \"BF16\", \"shape\": [" + hidden + ", 128], \"data_offsets\": [0, 2]}}";
+
+    /// <summary>A header reader over <paramref name="files"/> (path, header JSON); null for any other path.</summary>
+    private static Func<string, string> Headers(params (string Path, string Header)[] files) => Reading(files);
 
     /// <summary>The release's transformer config for a hidden size: Klein 4B is 24 heads x 128, Klein 9B 32 x 128.</summary>
     private static string Config(int heads) =>
@@ -124,6 +134,170 @@ public sealed class OvbResolverTests
     {
         Func<string, string> read = Reading((Beside(shard, "merge_manifest.json"), manifest), (Beside(shard, "config.json"), Config(heads)));
         Assert.Equal(OvbResolver.Size.None, OvbResolver.SizeOf(shard, Having(), read));
+    }
+
+    [Theory]
+    // The engine's catalog download once it fetches the manifest: shards, index and manifest, no config.json. The weights size it.
+    [InlineData(3072, OvbResolver.Size.B4)]
+    // Without a readable header either, the folder's name still says OVB 4B.
+    [InlineData(0, OvbResolver.Size.B4)]
+    public void TheCatalogFolderWithItsManifestAndNoConfigIsStillOvb(long hidden, OvbResolver.Size size)
+    {
+        Func<string, string> read = Reading((Beside(Catalog4B, "merge_manifest.json"), Manifest));
+        Func<string, string> headers = hidden == 0 ? null : Headers((Catalog4B, Header(hidden)));
+
+        Assert.Equal(size, OvbResolver.SizeOf(Catalog4B, Having(), read, headers));
+    }
+
+    [Theory]
+    [InlineData(Release4B, 3072, OvbResolver.Size.B4)]
+    [InlineData(Release9B, 4096, OvbResolver.Size.B9)]
+    [InlineData(Copy9B, 4096, OvbResolver.Size.B9)]
+    // The release's manifest beside FLUX.2 dev weights (hidden 6144): OVB is no child of dev.
+    [InlineData(Release4B, 6144, OvbResolver.Size.None)]
+    public void TheWeightsPickTheBaseAndTheManifestNamesItsOvb(string shard, long hidden, OvbResolver.Size size)
+    {
+        // No config.json: the header alone sizes it, as the engine's structure rule does.
+        Assert.Equal(size, OvbResolver.SizeOf(shard, Having(), Reading((Beside(shard, "merge_manifest.json"), Manifest)), Headers((shard, Header(hidden)))));
+    }
+
+    [Fact]
+    public void TheHeaderIsFoundThroughTheShardIndex()
+    {
+        // The hidden-size tensor sits in shard 2; the index says so.
+        string shard2 = Beside(Release4B, "diffusion_pytorch_model-00002-of-00002.safetensors");
+        Func<string, string> read = Reading((Beside(Release4B, "merge_manifest.json"), Manifest),
+            (Beside(Release4B, "diffusion_pytorch_model.safetensors.index.json"),
+                "{\"weight_map\": {\"x_embedder.weight\": \"diffusion_pytorch_model-00002-of-00002.safetensors\"}}"));
+
+        Assert.Equal(OvbResolver.Size.B4, OvbResolver.SizeOf(Release4B, Having(), read, Headers((shard2, Header(3072)), (Release4B, "{}"))));
+        Assert.Equal(OvbResolver.Size.None, OvbResolver.SizeOf(Release4B, Having(), read, Headers((shard2, Header(6144)), (Release4B, "{}"))));
+    }
+
+    [Fact]
+    public void APlainKleinFileBesideAReleaseManifestIsNotOvb()
+    {
+        string klein = Beside(Release4B, "flux-2-klein-4b.safetensors");
+
+        Assert.Equal(OvbResolver.Size.None,
+            OvbResolver.SizeOf(klein, Having(), Reading((Beside(klein, "merge_manifest.json"), Manifest)), Headers((klein, Header(3072)))));
+    }
+
+    [Theory]
+    // The size in a name must be the weights' size: the engine only looks at the matched base's fine-tunes.
+    [InlineData("models/ovb-9b.safetensors", 3072, OvbResolver.Size.None)]
+    [InlineData("models/ovb-4b.safetensors", 3072, OvbResolver.Size.B4)]
+    [InlineData("models/ovb-4b.safetensors", 6144, OvbResolver.Size.None)]
+    public void ANameOnlyNamesTheOvbOfTheBaseTheWeightsAre(string path, long hidden, OvbResolver.Size size)
+    {
+        Assert.Equal(size, OvbResolver.SizeOf(path, Having(), Reading(), Headers((path, Header(hidden)))));
+    }
+
+    [Fact]
+    public void AManifestWithAByteOrderMarkIsRead()
+    {
+        Func<string, string> read = Reading((Beside(Release4B, "merge_manifest.json"), "\uFEFF" + Manifest));
+
+        Assert.Equal(OvbResolver.Size.B4, OvbResolver.SizeOf(Release4B, Having(), read, Headers((Release4B, Header(3072)))));
+    }
+
+    [Theory]
+    // The right format with no shards listed names no file; an oversized manifest is not read (the engine's 64 KiB limit).
+    [InlineData("{\"format\": \"open_visionbanana.diffusers_transformer_merge.v1\"}")]
+    [InlineData("{\"format\": \"open_visionbanana.diffusers_transformer_merge.v1\", \"shards\": \"diffusion_pytorch_model-00001-of-00002.safetensors\"}")]
+    [InlineData("OVERSIZED")]
+    public void AManifestThatDoesNotListTheFileIsNoSignature(string manifest)
+    {
+        if (manifest == "OVERSIZED")
+        {
+            manifest = Manifest[..^1] + ", \"pad\": \"" + new string('x', 70 * 1024) + "\"}";
+        }
+
+        Assert.Equal(OvbResolver.Size.None,
+            OvbResolver.SizeOf(Release4B, Having(), Reading((Beside(Release4B, "merge_manifest.json"), manifest)), Headers((Release4B, Header(3072)))));
+    }
+
+    [Fact]
+    public void AnotherFamilysModelIsAnsweredWithoutReadingAnyFile()
+    {
+        bool read = false;
+        string Fail(string path)
+        {
+            read = true;
+            return null;
+        }
+
+        Assert.Equal(OvbResolver.Size.None, OvbResolver.ModelSize("flux-2-dev", "flux-2-dev", "models/ovb-4b.safetensors", _ => { read = true; return false; }, Fail, Fail));
+        Assert.False(read);
+    }
+
+    [Fact]
+    public void WithNoSignatureNoWeightsAreRead()
+    {
+        bool headerRead = false;
+
+        Assert.Equal(OvbResolver.Size.None, OvbResolver.SizeOf("models/flux-2-klein-4b.safetensors", Having(), Reading(), _ => { headerRead = true; return Header(3072); }));
+        Assert.False(headerRead);
+    }
+
+    // ── The backend's glue, as the pure calls the backend makes ──
+
+    [Theory]
+    [InlineData(null, false)]
+    [InlineData("", false)]
+    [InlineData("false", false)]
+    [InlineData(" False ", false)]
+    [InlineData("true", true)]
+    [InlineData("X-Only", true)]
+    [InlineData("Y-Only", true)]
+    public void SeamlessTileableValuesAreParsed(string value, bool requested)
+    {
+        Assert.Equal(requested, OvbResolver.SeamlessRequested(value));
+    }
+
+    [Theory]
+    [InlineData(false, false, null, null, false, new string[0])]
+    [InlineData(true, false, null, null, false, new[] { "Remove Background" })]
+    // Refiner Upscale is a pass only without a refiner model and away from 1.
+    [InlineData(false, false, 2.0, null, false, new[] { "Refiner Upscale" })]
+    [InlineData(false, false, 1.0, null, false, new string[0])]
+    [InlineData(false, true, 2.0, null, false, new string[0])]
+    [InlineData(false, false, null, "seedvr2-3b", false, new[] { "Restore Model" })]
+    [InlineData(false, false, null, " ", false, new string[0])]
+    [InlineData(false, false, null, null, true, new[] { "SeedVR" })]
+    [InlineData(true, false, 1.5, "x", true, new[] { "Remove Background", "Refiner Upscale", "Restore Model", "SeedVR" })]
+    public void TheSkippedPassesAreThoseATaskRunWouldNotApply(bool removeBackground, bool refinerModel, double? upscale, string restore, bool seedVr,
+        string[] expected)
+    {
+        Assert.Equal(expected, OvbResolver.SkippedPasses(removeBackground, refinerModel, upscale, restore, seedVr));
+    }
+
+    [Fact]
+    public void ApplyingTheScheduleWritesTheValuesThatRunAndLogsOnce()
+    {
+        // The request's own params, as ApplyOvbSchedule reads and writes them.
+        double? steps = 20, cfg = 7;
+        List<string> notes = [];
+
+        for (int call = 0; call < 2; call++)
+        {
+            OvbResolver.ApplySchedule(steps, cfg, 20, 7, 28, 3.5, value => steps = value, value => cfg = value, notes.Add);
+        }
+
+        Assert.Equal((28.0, 3.5), (steps.Value, cfg.Value));
+        Assert.Single(notes);
+    }
+
+    [Fact]
+    public void ApplyingTheScheduleKeepsAUserValue()
+    {
+        double? steps = 12, cfg = 5;
+        List<string> notes = [];
+
+        OvbResolver.ApplySchedule(steps, cfg, 20, 7, 28, 3.5, value => steps = value, value => cfg = value, notes.Add);
+
+        Assert.Equal((12.0, 5.0), (steps.Value, cfg.Value));
+        Assert.Empty(notes);
     }
 
     [Fact]

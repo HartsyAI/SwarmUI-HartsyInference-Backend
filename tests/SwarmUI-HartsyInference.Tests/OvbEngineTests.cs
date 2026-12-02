@@ -159,34 +159,50 @@ public sealed class OvbEngineTests
         return recorder.Requests[0].Prompt;
     }
 
-    /// <summary>The OVB layouts that exist, on disk with tiny shards (the tensor the FLUX.2 structure rule reads, at the Klein hidden
-    /// size), through the engine's own probe and resolver with no hint, against <see cref="OvbResolver.SizeOf"/>. An engine
-    /// without <c>CheckpointProbe.ManifestFormats</c> (before HartsyInference#1512) resolves the release folders to their Klein
-    /// base, which this records; from that version on the two must agree on every layout.</summary>
+    /// <summary>The OVB layouts, on disk with tiny shards (the tensor the FLUX.2 structure rule reads, at the given hidden size), through
+    /// the engine's own probe and resolver with no hint, against <see cref="OvbResolver.SizeOf"/> reading files as the backend does. An
+    /// engine without <c>CheckpointProbe.ManifestFormats</c> (before HartsyInference#1512) resolves a folder named by its manifest
+    /// alone to the Klein base, which this records; from that version on the two must agree on every layout. These are the rows of
+    /// the comparison table in both PRs.</summary>
     [Theory]
-    [InlineData("Stable-Diffusion/OpenVisionBanana/OVB-4B-zeroshot", 24, 2, false)]
-    [InlineData("Stable-Diffusion/Open-Vision-Banana/final_models/4B/zeroshot/checkpoint-87500-95000-w25/transformer", 24, 2, true)]
-    [InlineData("Stable-Diffusion/Open-Vision-Banana/final_models/9B/zeroshot/checkpoint-coco86750-w25/transformer", 32, 4, true)]
-    [InlineData("Stable-Diffusion/OpenVisionBanana/OVB-9B-zeroshot/transformer", 32, 4, true)]
-    [InlineData("Stable-Diffusion/Klein/merged/transformer", 24, 2, false)]
-    public void TheExtensionAndTheEngineAgreeOnTheRealLayouts(string folder, int heads, int shards, bool manifest)
+    // The engine's catalog download, as published today (shards, index, config) and once #1512 adds the manifest (no config).
+    [InlineData("Stable-Diffusion/OpenVisionBanana/OVB-4B-zeroshot", 3072, 2, false, true, false, "B4")]
+    [InlineData("Stable-Diffusion/OpenVisionBanana/OVB-4B-zeroshot", 3072, 2, true, false, false, "B4")]
+    // The release as published, and a copy keeping its transformer folder.
+    [InlineData("Stable-Diffusion/Open-Vision-Banana/final_models/4B/zeroshot/checkpoint-87500-95000-w25/transformer", 3072, 2, true, true, false, "B4")]
+    [InlineData("Stable-Diffusion/Open-Vision-Banana/final_models/9B/zeroshot/checkpoint-coco86750-w25/transformer", 4096, 4, true, true, false, "B9")]
+    [InlineData("Stable-Diffusion/OpenVisionBanana/OVB-9B-zeroshot/transformer", 4096, 4, true, true, false, "B9")]
+    // A plain Klein file beside a release manifest, which does not list it.
+    [InlineData("Stable-Diffusion/Open-Vision-Banana/final_models/4B/zeroshot/checkpoint-87500-95000-w25/transformer", 3072, 2, true, true, true, "None")]
+    // A plain Klein transformer folder, and the release's manifest beside FLUX.2 dev weights.
+    [InlineData("Stable-Diffusion/Klein/merged/transformer", 3072, 2, false, true, false, "None")]
+    [InlineData("Stable-Diffusion/Open-Vision-Banana/final_models/4B/zeroshot/checkpoint-87500-95000-w25/transformer", 6144, 2, true, true, false, "None")]
+    public void TheExtensionAndTheEngineAgreeOnTheRealLayouts(string folder, int hidden, int shards, bool manifest, bool config, bool plainKlein,
+        string expected)
     {
         string root = Path.Combine(Path.GetTempPath(), $"ovb-ext-layouts-{Guid.NewGuid():N}");
         try
         {
-            string shard = WriteLayout(Path.Combine(root, folder.Replace('/', Path.DirectorySeparatorChar)), heads, shards, manifest);
+            string shard = WriteLayout(Path.Combine(root, folder.Replace('/', Path.DirectorySeparatorChar)), hidden, shards, manifest, config);
+            if (plainKlein)
+            {
+                shard = Path.Combine(Path.GetDirectoryName(shard), "flux-2-klein-4b.safetensors");
+                WriteSafetensors(shard, "x_embedder.weight", [hidden, 128]);
+            }
             ResolvedModelVariant engine = ModelVariantResolver.Classify(Flux2Variants.Catalog, CheckpointProbe.Read(shard), []);
-            OvbResolver.Size ours = OvbResolver.SizeOf(shard, File.Exists, p => File.Exists(p) ? File.ReadAllText(p) : null);
+            OvbResolver.Size ours = OvbResolver.SizeOf(shard, File.Exists, p => File.Exists(p) ? File.ReadAllText(p) : null, ReadHeader);
             string engineSays = engine.Id switch
             {
                 OvbResolver.Class4B => "B4",
                 OvbResolver.Class9B => "B9",
                 _ => "None",
             };
+            Assert.Equal(expected, ours.ToString());
             bool engineReadsManifests = typeof(CheckpointProbe).GetProperty("ManifestFormats") is not null;
-            if (manifest && !engineReadsManifests)
+            bool nameSaysOvb = folder.Contains("OVB-4B", StringComparison.Ordinal) && !plainKlein;
+            if (manifest && !engineReadsManifests && !nameSaysOvb && expected != "None")
             {
-                Assert.Equal(heads == 24 ? "klein-4b" : "klein-9b", engine.Id);
+                Assert.Equal(hidden == 3072 ? "klein-4b" : "klein-9b", engine.Id);
             }
             else
             {
@@ -211,37 +227,66 @@ public sealed class OvbEngineTests
         }
     }
 
-    /// <summary>A diffusers shard set with its index and <c>config.json</c>, and the release's manifest when asked; returns shard 1.</summary>
-    private static string WriteLayout(string dir, int heads, int shards, bool manifest)
+    /// <summary>A safetensors file's JSON header, read the way the backend's <c>ModelClassRegistrations.ReadSafetensorsHeader</c> does.</summary>
+    private static string ReadHeader(string path)
+    {
+        if (!File.Exists(path))
+        {
+            return null;
+        }
+        using FileStream stream = File.OpenRead(path);
+        byte[] length = new byte[8];
+        stream.ReadExactly(length);
+        byte[] header = new byte[BitConverter.ToInt64(length)];
+        stream.ReadExactly(header);
+        return System.Text.Encoding.UTF8.GetString(header);
+    }
+
+    /// <summary>A one-tensor BF16 safetensors file of zeros.</summary>
+    private static void WriteSafetensors(string path, string tensor, long[] shape)
+    {
+        long bytes = shape.Aggregate(1L, (a, b) => a * b) * 2;
+        string json = System.Text.Json.JsonSerializer.Serialize(new Dictionary<string, object>
+        {
+            [tensor] = new { dtype = "BF16", shape, data_offsets = new[] { 0L, bytes } },
+        });
+        byte[] header = System.Text.Encoding.UTF8.GetBytes(json.PadRight((json.Length + 7) / 8 * 8));
+        using FileStream stream = File.Create(path);
+        stream.Write(BitConverter.GetBytes((long)header.Length));
+        stream.Write(header);
+        stream.Write(new byte[bytes]);
+    }
+
+    /// <summary>A diffusers shard set with its index, a <c>config.json</c> when asked, and a release-shaped manifest listing the shards
+    /// when asked; returns shard 1.</summary>
+    private static string WriteLayout(string dir, int hidden, int shards, bool manifest, bool config)
     {
         Directory.CreateDirectory(dir);
-        int hidden = heads * 128;
         Dictionary<string, string> weightMap = new(StringComparer.Ordinal);
+        List<string> names = [];
         for (int i = 1; i <= shards; i++)
         {
             string name = $"diffusion_pytorch_model-{i:D5}-of-{shards:D5}.safetensors";
             (string tensor, long[] shape) = i == 1 ? ("x_embedder.weight", new long[] { hidden, 128 }) : ($"single_transformer_blocks.{i}.norm.weight", new long[] { 1 });
-            long bytes = shape.Aggregate(1L, (a, b) => a * b) * 2;
-            string json = System.Text.Json.JsonSerializer.Serialize(new Dictionary<string, object>
-            {
-                [tensor] = new { dtype = "BF16", shape, data_offsets = new[] { 0L, bytes } },
-            });
-            byte[] header = System.Text.Encoding.UTF8.GetBytes(json.PadRight((json.Length + 7) / 8 * 8));
-            using (FileStream stream = File.Create(Path.Combine(dir, name)))
-            {
-                stream.Write(BitConverter.GetBytes((long)header.Length));
-                stream.Write(header);
-                stream.Write(new byte[bytes]);
-            }
+            WriteSafetensors(Path.Combine(dir, name), tensor, shape);
             weightMap[tensor] = name;
+            names.Add(name);
         }
         File.WriteAllText(Path.Combine(dir, "diffusion_pytorch_model.safetensors.index.json"),
             System.Text.Json.JsonSerializer.Serialize(new { metadata = new { total_size = 0 }, weight_map = weightMap }));
-        File.WriteAllText(Path.Combine(dir, "config.json"),
-            "{\"_class_name\": \"Flux2Transformer2DModel\", \"attention_head_dim\": 128, \"num_attention_heads\": " + heads + "}");
+        if (config)
+        {
+            File.WriteAllText(Path.Combine(dir, "config.json"),
+                "{\"_class_name\": \"Flux2Transformer2DModel\", \"attention_head_dim\": 128, \"num_attention_heads\": " + hidden / 128 + "}");
+        }
         if (manifest)
         {
-            File.WriteAllText(Path.Combine(dir, OvbResolver.ManifestFileName), "{\"format\": \"" + OvbResolver.ManifestFormat + "\"}");
+            File.WriteAllText(Path.Combine(dir, OvbResolver.ManifestFileName), System.Text.Json.JsonSerializer.Serialize(new
+            {
+                format = OvbResolver.ManifestFormat,
+                method = "convex_weighted_average",
+                shards = names.Select(name => new { name, size_bytes = 1 }),
+            }));
         }
         return Path.Combine(dir, $"diffusion_pytorch_model-00001-of-{shards:D5}.safetensors");
     }

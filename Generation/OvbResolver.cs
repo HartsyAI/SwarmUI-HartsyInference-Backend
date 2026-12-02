@@ -11,18 +11,20 @@ namespace Hartsy.Extensions.HartsyInferenceBackend.Generation;
 /// <summary>
 /// Open Vision Banana (FunAILab): full fine-tunes of FLUX.2 [klein] Base 4B and 9B that answer a task prompt about a photo with a
 /// painted image (segmentation, depth, normals). The engine runs them as the <c>open-vision-banana-4b</c> / <c>-9b</c> variants of
-/// its <c>flux2</c> recipe. No tensor tells them from their Klein base, so a checkpoint is matched the way the engine's variant
-/// resolver matches it with no hint, in the same order:
+/// its <c>flux2</c> recipe. The weights pick the Klein base (hidden size 3072 is Klein 4B, 4096 Klein 9B, read from the safetensors
+/// header as the engine's <c>Flux2Variants</c> structure rule reads it), and a signature names the fine-tune of that base, in the
+/// engine's order (<c>ModelVariantResolver</c>, HartsyInference#1512):
 /// <list type="number">
-/// <item>The release's own <c>merge_manifest.json</c> beside the file, whose <c>format</c> is
-/// <c>open_visionbanana.diffusers_transformer_merge.v1</c> (<c>Flux2Variants.OpenVisionBananaManifestFormat</c>). Every release
-/// checkpoint folder on Hugging Face, <c>final_models/{4B,9B}/zeroshot/checkpoint-.../transformer/</c>, carries one. The engine
-/// sizes it from the weights; here the <c>config.json</c> beside it gives the same hidden size (attention heads x head dim:
-/// 3072 for 4B, 4096 for 9B).</item>
+/// <item>The release's own <c>merge_manifest.json</c> beside the file, whose <c>format</c> is exactly
+/// <c>open_visionbanana.diffusers_transformer_merge.v1</c> and whose <c>shards[].name</c> lists the file. Every release checkpoint
+/// folder on Hugging Face, <c>final_models/{4B,9B}/zeroshot/checkpoint-.../transformer/</c>, carries one; a plain Klein file beside
+/// it is not listed, so it stays Klein.</item>
 /// <item>Its name (<c>Flux2Variants.OpenVisionBanana4B.FilenameTokenSets</c> through <c>CheckpointProbe.FileNames</c>): one name
-/// must carry both <c>ovb</c> and the size as whole tokens. The names are the file's own, the folder of a shard set, and that
+/// must carry both <c>ovb</c> and the base's size as whole tokens. The names are the file's own, the folder of a shard set, and that
 /// folder's parent when the parent is a diffusers pipeline folder (it holds <c>model_index.json</c>).</item>
 /// </list>
+/// Weights that are not Klein 4B or 9B are never OVB. When the header cannot be read, the <c>config.json</c> beside the file, then
+/// the size in the name, stand in for it.
 /// </summary>
 /// <remarks>No SwarmUI or engine types: <c>tests/SwarmUI-HartsyInference.Tests</c> compiles this file alone, so every decision the
 /// backend makes about OVB lives here and the backend only reads its parameters into these calls.</remarks>
@@ -105,8 +107,8 @@ public static class OvbResolver
     public static string NameOf(TaskKind task) => task.ToString().ToLowerInvariant();
 
     /// <summary>The model class for <paramref name="path"/>, or null when it is not an Open Vision Banana file.</summary>
-    public static string ClassIdOf(string path, Func<string, bool> fileExists = null, Func<string, string> readFile = null) =>
-        ClassIdOf(SizeOf(path, fileExists, readFile));
+    public static string ClassIdOf(string path, Func<string, bool> fileExists = null, Func<string, string> readFile = null,
+        Func<string, string> readHeader = null) => ClassIdOf(SizeOf(path, fileExists, readFile, readHeader));
 
     /// <summary>The model class for a size, or null for <see cref="Size.None"/>.</summary>
     public static string ClassIdOf(Size size) => size switch
@@ -147,19 +149,40 @@ public static class OvbResolver
         return names;
     }
 
-    /// <summary>The build <paramref name="path"/> is by the engine's rule: the release's manifest beside it, sized by the
-    /// <c>config.json</c> there; else one of <see cref="NamesOf"/> holding <c>ovb</c> and <c>4b</c> (or <c>9b</c>) as whole tokens. A
-    /// token in the file name and another in its folder do not add up.</summary>
+    /// <summary>The build <paramref name="path"/> is by the engine's rule: the Klein base its weights are, narrowed to that base's
+    /// OVB build by the release's manifest listing the file, or by one of <see cref="NamesOf"/> holding <c>ovb</c> and the base's size
+    /// as whole tokens. A token in the file name and another in its folder do not add up. With neither signature no weights are read.</summary>
     /// <param name="path">The checkpoint file.</param>
     /// <param name="fileExists">Answers whether a file exists (the pipeline folder's <c>model_index.json</c>); null: none does.</param>
-    /// <param name="readFile">A small file's text, or null when it is missing or unreadable (the manifest and <c>config.json</c>);
-    /// null reads nothing.</param>
-    public static Size SizeOf(string path, Func<string, bool> fileExists = null, Func<string, string> readFile = null)
+    /// <param name="readFile">A small file's text, or null when it is missing or unreadable (the manifest, the shard index and
+    /// <c>config.json</c>); null reads nothing.</param>
+    /// <param name="readHeader">A safetensors file's JSON header, or null when it cannot be read; null reads none, and the base is then
+    /// taken from <c>config.json</c> or the name.</param>
+    public static Size SizeOf(string path, Func<string, bool> fileExists = null, Func<string, string> readFile = null,
+        Func<string, string> readHeader = null)
     {
-        if (ManifestSize(path, readFile) is Size byManifest)
+        if (string.IsNullOrWhiteSpace(path) || !string.Equals(Path.GetExtension(path), ".safetensors", StringComparison.OrdinalIgnoreCase))
         {
-            return byManifest;
+            return Size.None;
         }
+        bool manifest = ManifestNames(path, readFile);
+        Size named = NamedSize(path, fileExists);
+        if (!manifest && named == Size.None)
+        {
+            return Size.None;
+        }
+        Size? weights = WeightsSize(path, readFile, readHeader) ?? ConfigSize(path, readFile);
+        if (weights is Size basis)
+        {
+            // The weights decide the base; a signature only names that base's OVB build.
+            return basis != Size.None && (manifest || named == basis) ? basis : Size.None;
+        }
+        return named;
+    }
+
+    /// <summary>The size a name alone gives: <c>ovb</c> with <c>4b</c> or <c>9b</c> in one of <see cref="NamesOf"/>; both sizes is none.</summary>
+    private static Size NamedSize(string path, Func<string, bool> fileExists)
+    {
         bool b4 = false, b9 = false;
         foreach (string name in NamesOf(path, fileExists))
         {
@@ -173,29 +196,98 @@ public static class OvbResolver
         return b4 == b9 ? Size.None : b4 ? Size.B4 : Size.B9;
     }
 
-    /// <summary>The size the release's manifest beside <paramref name="path"/> gives, with the <c>config.json</c> there; null when
-    /// there is no OVB manifest (the name rule then decides), <see cref="Size.None"/> when the config names neither size.</summary>
-    private static Size? ManifestSize(string path, Func<string, string> readFile)
+    /// <summary>The engine's limit on a manifest (<c>CheckpointProbe</c>): anything bigger is not read.</summary>
+    private const int MaxManifestChars = 64 * 1024;
+
+    /// <summary>True when the release's manifest beside <paramref name="path"/> has exactly the OVB format and lists the file in its
+    /// <c>shards[].name</c> (compared ignoring case, as file names are on Windows).</summary>
+    private static bool ManifestNames(string path, Func<string, string> readFile)
     {
-        if (readFile is null || string.IsNullOrWhiteSpace(path)
-            || !string.Equals(Path.GetExtension(path), ".safetensors", StringComparison.OrdinalIgnoreCase))
-        {
-            return null;
-        }
         string folder = Path.GetDirectoryName(path);
-        if (string.IsNullOrEmpty(folder) || !string.Equals(JsonString(readFile(Path.Combine(folder, ManifestFileName)), "format"), ManifestFormat, StringComparison.Ordinal))
+        string text = readFile is null || string.IsNullOrEmpty(folder) ? null : readFile(Path.Combine(folder, ManifestFileName));
+        if (text is null || text.Length > MaxManifestChars)
+        {
+            return false;
+        }
+        using JsonDocument document = Parse(text);
+        if (document?.RootElement is not { ValueKind: JsonValueKind.Object } root
+            || !root.TryGetProperty("format", out JsonElement format) || format.ValueKind != JsonValueKind.String
+            || !string.Equals(format.GetString(), ManifestFormat, StringComparison.Ordinal)
+            || !root.TryGetProperty("shards", out JsonElement shards) || shards.ValueKind != JsonValueKind.Array)
+        {
+            return false;
+        }
+        string file = Path.GetFileName(path);
+        return shards.EnumerateArray().Any(shard => shard.ValueKind == JsonValueKind.Object && shard.TryGetProperty("name", out JsonElement name)
+            && name.ValueKind == JsonValueKind.String && string.Equals(name.GetString(), file, StringComparison.OrdinalIgnoreCase));
+    }
+
+    /// <summary>The tensors whose first dimension is the FLUX.2 hidden size (<c>Flux2Variants.HiddenSizeTensors</c>).</summary>
+    private static readonly string[] HiddenSizeTensors = ["img_in.weight", "x_embedder.weight", "patch_embed.proj.weight"];
+
+    /// <summary>The Klein base the weights are, from the hidden size in the safetensors header of the shard holding a hidden-size
+    /// tensor (found through the shard index beside the file, else the file itself): <see cref="Size.B4"/> for 3072,
+    /// <see cref="Size.B9"/> for 4096, <see cref="Size.None"/> for any other, null when no header could be read.</summary>
+    private static Size? WeightsSize(string path, Func<string, string> readFile, Func<string, string> readHeader)
+    {
+        if (readHeader is null)
         {
             return null;
         }
-        string config = readFile(Path.Combine(folder, "config.json"));
-        long? heads = JsonNumber(config, "num_attention_heads"), headDim = JsonNumber(config, "attention_head_dim");
-        return (heads * headDim) switch
+        string folder = Path.GetDirectoryName(path) ?? "";
+        string shard = path;
+        string index = readFile?.Invoke(Path.Combine(folder, "diffusion_pytorch_model.safetensors.index.json"));
+        using (JsonDocument document = Parse(index))
         {
-            3072 => Size.B4,
-            4096 => Size.B9,
-            _ => Size.None,
-        };
+            if (document?.RootElement is { ValueKind: JsonValueKind.Object } root
+                && root.TryGetProperty("weight_map", out JsonElement map) && map.ValueKind == JsonValueKind.Object)
+            {
+                foreach (JsonProperty entry in map.EnumerateObject())
+                {
+                    if (HiddenSizeTensors.Any(t => IsTensor(entry.Name, t)) && entry.Value.ValueKind == JsonValueKind.String)
+                    {
+                        shard = Path.Combine(folder, entry.Value.GetString());
+                        break;
+                    }
+                }
+            }
+        }
+        using JsonDocument header = Parse(readHeader(shard));
+        if (header?.RootElement is not { ValueKind: JsonValueKind.Object } tensors)
+        {
+            return null;
+        }
+        foreach (JsonProperty tensor in tensors.EnumerateObject())
+        {
+            if (HiddenSizeTensors.Any(t => IsTensor(tensor.Name, t)) && tensor.Value.ValueKind == JsonValueKind.Object
+                && tensor.Value.TryGetProperty("shape", out JsonElement shape) && shape.ValueKind == JsonValueKind.Array
+                && shape.GetArrayLength() > 0 && shape[0].TryGetInt64(out long hidden))
+            {
+                return SizeOfHidden(hidden);
+            }
+        }
+        return Size.None;
     }
+
+    /// <summary>The base the <c>config.json</c> beside the file declares (attention heads x head dim), or null when there is none.</summary>
+    private static Size? ConfigSize(string path, Func<string, string> readFile)
+    {
+        string folder = Path.GetDirectoryName(path);
+        string config = readFile is null || string.IsNullOrEmpty(folder) ? null : readFile(Path.Combine(folder, "config.json"));
+        long? heads = JsonNumber(config, "num_attention_heads"), headDim = JsonNumber(config, "attention_head_dim");
+        return heads * headDim is long hidden ? SizeOfHidden(hidden) : null;
+    }
+
+    private static Size SizeOfHidden(long hidden) => hidden switch
+    {
+        3072 => Size.B4,
+        4096 => Size.B9,
+        _ => Size.None,
+    };
+
+    /// <summary>True when <paramref name="key"/> is <paramref name="tensor"/>, bare or under a prefix (<c>model.diffusion_model.</c>).</summary>
+    private static bool IsTensor(string key, string tensor) =>
+        string.Equals(key, tensor, StringComparison.Ordinal) || key.EndsWith("." + tensor, StringComparison.Ordinal);
 
     /// <summary>A top-level string field of a JSON object, or null when the text is missing, malformed or has no such string.</summary>
     private static string JsonString(string json, string field)
@@ -221,7 +313,8 @@ public static class OvbResolver
         }
         try
         {
-            return JsonDocument.Parse(json);
+            // File.ReadAllText drops a UTF-8 byte-order mark, but a caller's text may still carry one.
+            return JsonDocument.Parse(json.TrimStart('\uFEFF'));
         }
         catch (JsonException)
         {
@@ -236,9 +329,10 @@ public static class OvbResolver
     /// <param name="compatId">The model's compat class id, or null.</param>
     /// <param name="path">The model's file.</param>
     /// <param name="fileExists">Answers whether a file exists, for the pipeline folder's <c>model_index.json</c>.</param>
-    /// <param name="readFile">A small file's text, for the release's manifest and <c>config.json</c>.</param>
+    /// <param name="readFile">A small file's text, for the release's manifest, the shard index and <c>config.json</c>.</param>
+    /// <param name="readHeader">A safetensors file's JSON header, for the weights' hidden size.</param>
     public static Size ModelSize(string classId, string compatId, string path, Func<string, bool> fileExists = null,
-        Func<string, string> readFile = null)
+        Func<string, string> readFile = null, Func<string, string> readHeader = null)
     {
         if (string.Equals(classId, Class4B, StringComparison.OrdinalIgnoreCase))
         {
@@ -248,7 +342,12 @@ public static class OvbResolver
         {
             return Size.B9;
         }
-        Size named = SizeOf(path, fileExists, readFile);
+        // Runs on every spec build for every family: no file is read for another family's model.
+        if (compatId is not (null or Klein4BCompat or Klein9BCompat))
+        {
+            return Size.None;
+        }
+        Size named = SizeOf(path, fileExists, readFile, readHeader);
         return compatId switch
         {
             null => named,
@@ -337,6 +436,36 @@ public static class OvbResolver
         return refusals;
     }
 
+    /// <summary>Whether a Seamless Tileable value asks for tiling: anything but empty or <c>false</c> (<c>true</c>, <c>X-Only</c>, ...).</summary>
+    public static bool SeamlessRequested(string value) =>
+        !string.IsNullOrWhiteSpace(value) && !string.Equals(value.Trim(), "false", StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>The gen-page names of the finishing passes a request turns on that a task run does not apply: Remove Background, a
+    /// Refiner Upscale other than 1 with no refiner model (a pixel-space enlargement), a restore model, and SeedVR.</summary>
+    public static IReadOnlyList<string> SkippedPasses(bool removeBackground, bool hasRefinerModel, double? refinerUpscale, string restoreModel,
+        bool seedVr, string removeBackgroundName = "Remove Background", string refinerUpscaleName = "Refiner Upscale",
+        string restoreModelName = "Restore Model")
+    {
+        List<string> passes = [];
+        if (removeBackground)
+        {
+            passes.Add(removeBackgroundName);
+        }
+        if (!hasRefinerModel && refinerUpscale is double upscale && Math.Abs(upscale - 1.0) > 1e-6)
+        {
+            passes.Add(refinerUpscaleName);
+        }
+        if (!string.IsNullOrWhiteSpace(restoreModel))
+        {
+            passes.Add(restoreModelName);
+        }
+        if (seedVr)
+        {
+            passes.Add("SeedVR");
+        }
+        return passes;
+    }
+
     /// <summary>One steps or CFG parameter of a request beside SwarmUI's default for it.</summary>
     /// <param name="Name">The parameter's name on the gen page.</param>
     /// <param name="Requested">The request's value, or null when unset.</param>
@@ -364,6 +493,26 @@ public static class OvbResolver
         Setting steps = new(stepsName, requestedSteps, swarmSteps, modelSteps ?? ReleaseSteps);
         Setting cfg = new(cfgName, requestedCfg, swarmCfg, modelCfg ?? ReleaseCfg);
         return new((int)Math.Round(Effective(steps)), Effective(cfg), ReplacedDefaultsNote([steps, cfg]));
+    }
+
+    /// <summary>Applies <see cref="ScheduleFor"/> to a request: logs the note when SwarmUI defaults are replaced, and writes the
+    /// steps and CFG that run back through <paramref name="setSteps"/> and <paramref name="setCfg"/>, so the saved metadata shows them
+    /// and a second call finds them already set (and logs nothing).</summary>
+    public static Schedule ApplySchedule(double? requestedSteps, double? requestedCfg, double? swarmSteps, double? swarmCfg,
+        double? modelSteps, double? modelCfg, Action<int> setSteps, Action<double> setCfg, Action<string> log,
+        string stepsName = "Steps", string cfgName = "CFG Scale")
+    {
+        ArgumentNullException.ThrowIfNull(setSteps);
+        ArgumentNullException.ThrowIfNull(setCfg);
+        ArgumentNullException.ThrowIfNull(log);
+        Schedule schedule = ScheduleFor(requestedSteps, requestedCfg, swarmSteps, swarmCfg, modelSteps, modelCfg, stepsName, cfgName);
+        if (schedule.Note is not null)
+        {
+            log(schedule.Note);
+        }
+        setSteps(schedule.Steps);
+        setCfg(schedule.Cfg);
+        return schedule;
     }
 
     /// <summary>A log line naming each SwarmUI default replaced by the model's, or null when none was.</summary>

@@ -150,7 +150,8 @@ public static class ModelSupport
     /// <summary>Which Open Vision Banana build <paramref name="model"/> is, or <see cref="OvbResolver.Size.None"/>: see
     /// <see cref="OvbResolver.ModelSize"/>, the one rule the backend, the variant hint and the gen page's task params share.</summary>
     public static OvbResolver.Size OvbSizeOf(T2IModel model) =>
-        OvbResolver.ModelSize(model?.ModelClass?.ID, model?.ModelClass?.CompatClass?.ID, model?.RawFilePath, File.Exists, ModelClassRegistrations.ReadSmallFile);
+        OvbResolver.ModelSize(model?.ModelClass?.ID, model?.ModelClass?.CompatClass?.ID, model?.RawFilePath, File.Exists,
+        ModelClassRegistrations.ReadSmallFile, ModelClassRegistrations.ReadSafetensorsHeader);
 
     /// <summary>True when <paramref name="model"/> is Open Vision Banana (<see cref="OvbSizeOf"/>).</summary>
     public static bool IsOvb(T2IModel model) => OvbSizeOf(model) != OvbResolver.Size.None;

@@ -237,7 +237,7 @@ public static class ModelClassRegistrations
             Name = "Open Vision Banana 4B",
             StandardWidth = 1024,
             StandardHeight = 1024,
-            IsThisModelOfClass = (model, header) => OvbResolver.SizeOf(model?.RawFilePath, File.Exists, ReadSmallFile) == OvbResolver.Size.B4,
+            IsThisModelOfClass = (model, header) => OvbResolver.SizeOf(model?.RawFilePath, File.Exists, ReadSmallFile, ReadSafetensorsHeader) == OvbResolver.Size.B4,
         });
         T2IModelClassSorter.Register(new T2IModelClass
         {
@@ -246,20 +246,47 @@ public static class ModelClassRegistrations
             Name = "Open Vision Banana 9B",
             StandardWidth = 1024,
             StandardHeight = 1024,
-            IsThisModelOfClass = (model, header) => OvbResolver.SizeOf(model?.RawFilePath, File.Exists, ReadSmallFile) == OvbResolver.Size.B9,
+            IsThisModelOfClass = (model, header) => OvbResolver.SizeOf(model?.RawFilePath, File.Exists, ReadSmallFile, ReadSafetensorsHeader) == OvbResolver.Size.B9,
         });
     }
 
-    /// <summary>A small text file's contents, or null when it is missing, unreadable or larger than 64 KiB (the engine's limit
-    /// for a merge manifest). Reads Open Vision Banana's <c>merge_manifest.json</c> and <c>config.json</c>.</summary>
+    /// <summary>A small text file's contents, or null when it is missing, unreadable or larger than 1 MiB. Reads Open Vision Banana's
+    /// <c>merge_manifest.json</c> (the resolver applies the engine's 64 KiB manifest limit), its shard index and <c>config.json</c>.</summary>
     internal static string ReadSmallFile(string path)
     {
         try
         {
             FileInfo info = new(path);
-            return info.Exists && info.Length <= 64 * 1024 ? File.ReadAllText(path) : null;
+            return info.Exists && info.Length <= 1024 * 1024 ? File.ReadAllText(path) : null;
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return null;
+        }
+    }
+
+    /// <summary>A safetensors file's JSON header (the 8-byte little-endian length, then that many bytes), or null when it is missing,
+    /// unreadable or declares more than 64 MiB (the engine's <c>CheckpointProbe</c> limit). Reads no tensor data.</summary>
+    internal static string ReadSafetensorsHeader(string path)
+    {
+        try
+        {
+            using FileStream stream = new(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
+            Span<byte> lengthBytes = stackalloc byte[8];
+            if (stream.Read(lengthBytes) != 8)
+            {
+                return null;
+            }
+            long length = BitConverter.ToInt64(lengthBytes);
+            if (length <= 0 || length > 64L * 1024 * 1024 || length > stream.Length - 8)
+            {
+                return null;
+            }
+            byte[] header = new byte[length];
+            stream.ReadExactly(header);
+            return System.Text.Encoding.UTF8.GetString(header);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or EndOfStreamException)
         {
             return null;
         }

@@ -895,16 +895,11 @@ public class HartsyInferenceBackend : AbstractT2IBackend
     private static void ApplyOvbSchedule(T2IParamInput input, ModelSupport.Family family)
     {
         ImageDefaults defaults = (ModelSupport.Describe(input.Get(T2IParamTypes.Model), family) as ImageModelDescriptor)?.Defaults;
-        OvbResolver.Schedule schedule = OvbResolver.ScheduleFor(
+        OvbResolver.ApplySchedule(
             NullableInt(input, T2IParamTypes.Steps), input.TryGet(T2IParamTypes.CFGScale, out double cfg) ? cfg : null,
-            SwarmDefaultOf(T2IParamTypes.Steps.Type), SwarmDefaultOf(T2IParamTypes.CFGScale.Type),
-            defaults?.Steps, defaults?.CfgScale, T2IParamTypes.Steps.Type.Name, T2IParamTypes.CFGScale.Type.Name);
-        if (schedule.Note is not null)
-        {
-            HartsyLogs.Info(schedule.Note);
-        }
-        input.Set(T2IParamTypes.Steps, schedule.Steps);
-        input.Set(T2IParamTypes.CFGScale, schedule.Cfg);
+            SwarmDefaultOf(T2IParamTypes.Steps.Type), SwarmDefaultOf(T2IParamTypes.CFGScale.Type), defaults?.Steps, defaults?.CfgScale,
+            steps => input.Set(T2IParamTypes.Steps, steps), value => input.Set(T2IParamTypes.CFGScale, value), note => HartsyLogs.Info(note),
+            T2IParamTypes.Steps.Type.Name, T2IParamTypes.CFGScale.Type.Name);
     }
 
     /// <summary>A SwarmUI parameter's declared default as a number, or null when it declares none.</summary>
@@ -2929,8 +2924,7 @@ public class HartsyInferenceBackend : AbstractT2IBackend
         string prompt = input.Get(T2IParamTypes.Prompt) ?? "";
         int promptImages = input.TryGet(T2IParamTypes.PromptImages, out List<Image> images) && images is not null
             ? images.Count(i => i is not null) : 0;
-        bool seamless = input.TryGet(T2IParamTypes.SeamlessTileable, out string tiling)
-            && !string.IsNullOrWhiteSpace(tiling) && !string.Equals(tiling, "false", StringComparison.OrdinalIgnoreCase);
+        bool seamless = input.TryGet(T2IParamTypes.SeamlessTileable, out string tiling) && OvbResolver.SeamlessRequested(tiling);
         IReadOnlyList<string> refusals = OvbResolver.Refusals(new OvbResolver.Request(task, prompt,
             input.Get(T2IParamTypes.NegativePrompt), input.Get(T2IParamTypes.InitImage) is not null, promptImages,
             seamless, OvbSkippedPasses(input)));
@@ -2946,28 +2940,11 @@ public class HartsyInferenceBackend : AbstractT2IBackend
 
     /// <summary>The finishing passes <paramref name="input"/> turns on that <see cref="GenerateImage"/> runs and an OVB task run does
     /// not, by their names on the gen page: Remove Background, a refiner-less Refiner Upscale, the restore model and SeedVR.</summary>
-    private static List<string> OvbSkippedPasses(T2IParamInput input)
-    {
-        List<string> passes = [];
-        if (input.Get(T2IParamTypes.RemoveBackground, false))
-        {
-            passes.Add(T2IParamTypes.RemoveBackground.Type.Name);
-        }
-        if (input.Get(T2IParamTypes.RefinerModel) is null
-            && input.TryGet(T2IParamTypes.RefinerUpscale, out double upscale) && Math.Abs(upscale - 1.0) > 1e-6)
-        {
-            passes.Add(T2IParamTypes.RefinerUpscale.Type.Name);
-        }
-        if (input.TryGet(HartsyInference.RestoreModelParam, out string restoreModel) && !string.IsNullOrWhiteSpace(restoreModel))
-        {
-            passes.Add(HartsyInference.RestoreModelParam.Type.Name);
-        }
-        if (SeedVrPass.IsActive(input))
-        {
-            passes.Add("SeedVR");
-        }
-        return passes;
-    }
+    private static IReadOnlyList<string> OvbSkippedPasses(T2IParamInput input) => OvbResolver.SkippedPasses(
+        input.Get(T2IParamTypes.RemoveBackground, false), input.Get(T2IParamTypes.RefinerModel) is not null,
+        input.TryGet(T2IParamTypes.RefinerUpscale, out double upscale) ? upscale : null,
+        input.TryGet(HartsyInference.RestoreModelParam, out string restoreModel) ? restoreModel : null, SeedVrPass.IsActive(input),
+        T2IParamTypes.RemoveBackground.Type.Name, T2IParamTypes.RefinerUpscale.Type.Name, HartsyInference.RestoreModelParam.Type.Name);
 
     private static bool ValidateImageFeatures(T2IParamInput input, string compat, ModelSupport.Family family)
     {
