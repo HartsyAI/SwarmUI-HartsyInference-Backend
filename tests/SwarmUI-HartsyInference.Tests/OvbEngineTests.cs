@@ -13,6 +13,7 @@ using HartsyInference.Engine.Recipes;
 using HartsyInference.Engine.Recipes.Image;
 using HartsyInference.Engine.Requests;
 using HartsyInference.Engine.Variants;
+using HartsyInference.Core.Tensors;
 using HartsyInference.ModelAssets.Checkpoints;
 using System.IO;
 using HartsyInference.Engine.Vision.OpenVisionBanana;
@@ -300,17 +301,23 @@ public sealed class OvbEngineTests
     [InlineData("grovb-4b")]
     [InlineData("flux-2-klein-4b")]
     [InlineData("ovb-4b-vs-9b")]
-    public void ANameIsOvbExactlyWhenTheEnginesTokenSetsSaySo(string name)
+    public void ANameIsOvbExactlyWhenTheEnginesResolverSaysSo(string name)
     {
-        // The engine's rule: one name holds every token of a variant's FilenameTokenSets, split by ModelVariantResolver.Tokenize.
-        bool Engine(ModelVariant variant)
+        // The engine's own answer for a file of this name with Klein 4B and with Klein 9B weights, against the extension's.
+        foreach (long hidden in new long[] { 3072, 4096 })
         {
-            HashSet<string> tokens = new(ModelVariantResolver.Tokenize(name), StringComparer.OrdinalIgnoreCase);
-            return variant.FilenameTokenSets.Any(set => set.All(tokens.Contains));
+            Dictionary<string, TensorShape> shapes = new(StringComparer.Ordinal) { ["x_embedder.weight"] = new TensorShape(hidden, 128) };
+            CheckpointProbe probe = new(new HashSet<string>(shapes.Keys, StringComparer.Ordinal), shapes, new Dictionary<string, string>(), [name]);
+            string expected = ModelVariantResolver.Classify(Flux2Variants.Catalog, probe, []).Id switch
+            {
+                OvbResolver.Class4B => "B4",
+                OvbResolver.Class9B => "B9",
+                _ => "None",
+            };
+            string path = $"models/Stable-Diffusion/{name}.safetensors";
+            string header = "{\"x_embedder.weight\": {\"dtype\": \"BF16\", \"shape\": [" + hidden + ", 128], \"data_offsets\": [0, 2]}}";
+            Assert.Equal(expected, OvbResolver.SizeOf(path, _ => false, _ => null, p => p == path ? header : null).ToString());
         }
-        bool b4 = Engine(Flux2Variants.OpenVisionBanana4B), b9 = Engine(Flux2Variants.OpenVisionBanana9B);
-        OvbResolver.Size expected = b4 == b9 ? OvbResolver.Size.None : b4 ? OvbResolver.Size.B4 : OvbResolver.Size.B9;
-        Assert.Equal(expected, OvbResolver.SizeOf($"models/Stable-Diffusion/{name}.safetensors"));
         Assert.Equal(OvbResolver.Class4B, Flux2Variants.OpenVisionBanana4B.Id);
         Assert.Equal(OvbResolver.Class9B, Flux2Variants.OpenVisionBanana9B.Id);
     }

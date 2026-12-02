@@ -166,22 +166,26 @@ public static class OvbResolver
             return Size.None;
         }
         bool manifest = ManifestNames(path, readFile);
-        Size named = NamedSize(path, fileExists);
-        if (!manifest && named == Size.None)
+        (bool named4B, bool named9B) = NamedSizes(path, fileExists);
+        if (!manifest && !named4B && !named9B)
         {
             return Size.None;
         }
         Size? weights = WeightsSize(path, readFile, readHeader) ?? ConfigSize(path, readFile);
         if (weights is Size basis)
         {
-            // The weights decide the base; a signature only names that base's OVB build.
-            return basis != Size.None && (manifest || named == basis) ? basis : Size.None;
+            // The weights decide the base; a signature only names that base's OVB build. A name carrying both sizes names the one
+            // the weights are, as the engine tries only the matched base's fine-tunes.
+            bool namesBasis = basis == Size.B4 ? named4B : basis == Size.B9 && named9B;
+            return basis != Size.None && (manifest || namesBasis) ? basis : Size.None;
         }
-        return named;
+        // No base known: only an unambiguous name can say which.
+        return named4B == named9B ? Size.None : named4B ? Size.B4 : Size.B9;
     }
 
-    /// <summary>The size a name alone gives: <c>ovb</c> with <c>4b</c> or <c>9b</c> in one of <see cref="NamesOf"/>; both sizes is none.</summary>
-    private static Size NamedSize(string path, Func<string, bool> fileExists)
+    /// <summary>Which sizes the names carry with <c>ovb</c>: each of <see cref="NamesOf"/> that holds <c>ovb</c> and <c>4b</c> (or <c>9b</c>)
+    /// as whole tokens.</summary>
+    private static (bool B4, bool B9) NamedSizes(string path, Func<string, bool> fileExists)
     {
         bool b4 = false, b9 = false;
         foreach (string name in NamesOf(path, fileExists))
@@ -193,7 +197,7 @@ public static class OvbResolver
                 b9 |= tokens.Contains("9b");
             }
         }
-        return b4 == b9 ? Size.None : b4 ? Size.B4 : Size.B9;
+        return (b4, b9);
     }
 
     /// <summary>The engine's limit on a manifest (<c>CheckpointProbe</c>): anything bigger is not read.</summary>
@@ -226,8 +230,9 @@ public static class OvbResolver
     private static readonly string[] HiddenSizeTensors = ["img_in.weight", "x_embedder.weight", "patch_embed.proj.weight"];
 
     /// <summary>The Klein base the weights are, from the hidden size in the safetensors header of the shard holding a hidden-size
-    /// tensor (found through the shard index beside the file, else the file itself): <see cref="Size.B4"/> for 3072,
-    /// <see cref="Size.B9"/> for 4096, <see cref="Size.None"/> for any other, null when no header could be read.</summary>
+    /// tensor: found through the shard index beside the file when that index lists the file (it is one of the set), else the file
+    /// itself. <see cref="Size.B4"/> for 3072, <see cref="Size.B9"/> for 4096, <see cref="Size.None"/> for any other, null when no
+    /// header could be read.</summary>
     private static Size? WeightsSize(string path, Func<string, string> readFile, Func<string, string> readHeader)
     {
         if (readHeader is null)
@@ -239,8 +244,11 @@ public static class OvbResolver
         string index = readFile?.Invoke(Path.Combine(folder, "diffusion_pytorch_model.safetensors.index.json"));
         using (JsonDocument document = Parse(index))
         {
+            string file = Path.GetFileName(path);
             if (document?.RootElement is { ValueKind: JsonValueKind.Object } root
-                && root.TryGetProperty("weight_map", out JsonElement map) && map.ValueKind == JsonValueKind.Object)
+                && root.TryGetProperty("weight_map", out JsonElement map) && map.ValueKind == JsonValueKind.Object
+                && map.EnumerateObject().Any(entry => entry.Value.ValueKind == JsonValueKind.String
+                    && string.Equals(entry.Value.GetString(), file, StringComparison.OrdinalIgnoreCase)))
             {
                 foreach (JsonProperty entry in map.EnumerateObject())
                 {

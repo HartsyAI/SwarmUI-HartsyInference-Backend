@@ -237,7 +237,7 @@ public static class ModelClassRegistrations
             Name = "Open Vision Banana 4B",
             StandardWidth = 1024,
             StandardHeight = 1024,
-            IsThisModelOfClass = (model, header) => OvbResolver.SizeOf(model?.RawFilePath, File.Exists, ReadSmallFile, ReadSafetensorsHeader) == OvbResolver.Size.B4,
+            IsThisModelOfClass = (model, header) => OvbResolver.SizeOf(model?.RawFilePath, File.Exists, ReadSmallFile, HeaderReader(model, header)) == OvbResolver.Size.B4,
         });
         T2IModelClassSorter.Register(new T2IModelClass
         {
@@ -246,7 +246,7 @@ public static class ModelClassRegistrations
             Name = "Open Vision Banana 9B",
             StandardWidth = 1024,
             StandardHeight = 1024,
-            IsThisModelOfClass = (model, header) => OvbResolver.SizeOf(model?.RawFilePath, File.Exists, ReadSmallFile, ReadSafetensorsHeader) == OvbResolver.Size.B9,
+            IsThisModelOfClass = (model, header) => OvbResolver.SizeOf(model?.RawFilePath, File.Exists, ReadSmallFile, HeaderReader(model, header)) == OvbResolver.Size.B9,
         });
     }
 
@@ -264,6 +264,12 @@ public static class ModelClassRegistrations
             return null;
         }
     }
+
+    /// <summary>A header reader for the class predicates: the header SwarmUI already parsed for <paramref name="model"/>'s own file, and
+    /// <see cref="ReadSafetensorsHeader"/> for another shard of its set.</summary>
+    private static Func<string, string> HeaderReader(T2IModel model, JObject header) =>
+        path => header is not null && string.Equals(path, model?.RawFilePath, StringComparison.OrdinalIgnoreCase)
+            ? header.ToString(Newtonsoft.Json.Formatting.None) : ReadSafetensorsHeader(path);
 
     /// <summary>A safetensors file's JSON header (the 8-byte little-endian length, then that many bytes), or null when it is missing,
     /// unreadable or declares more than 64 MiB (the engine's <c>CheckpointProbe</c> limit). Reads no tensor data.</summary>

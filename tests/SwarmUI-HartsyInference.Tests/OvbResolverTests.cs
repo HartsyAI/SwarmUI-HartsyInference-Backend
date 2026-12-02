@@ -164,14 +164,41 @@ public sealed class OvbResolverTests
     [Fact]
     public void TheHeaderIsFoundThroughTheShardIndex()
     {
-        // The hidden-size tensor sits in shard 2; the index says so.
+        // The hidden-size tensor sits in shard 2; the index (which lists shard 1 too, so it is shard 1's index) says so.
         string shard2 = Beside(Release4B, "diffusion_pytorch_model-00002-of-00002.safetensors");
         Func<string, string> read = Reading((Beside(Release4B, "merge_manifest.json"), Manifest),
             (Beside(Release4B, "diffusion_pytorch_model.safetensors.index.json"),
-                "{\"weight_map\": {\"x_embedder.weight\": \"diffusion_pytorch_model-00002-of-00002.safetensors\"}}"));
+                "{\"weight_map\": {\"context_embedder.weight\": \"diffusion_pytorch_model-00001-of-00002.safetensors\", "
+                + "\"x_embedder.weight\": \"diffusion_pytorch_model-00002-of-00002.safetensors\"}}"));
 
         Assert.Equal(OvbResolver.Size.B4, OvbResolver.SizeOf(Release4B, Having(), read, Headers((shard2, Header(3072)), (Release4B, "{}"))));
         Assert.Equal(OvbResolver.Size.None, OvbResolver.SizeOf(Release4B, Having(), read, Headers((shard2, Header(6144)), (Release4B, "{}"))));
+    }
+
+    [Fact]
+    public void AnIndexThatDoesNotListTheFileIsNotItsIndex()
+    {
+        // A single file named for OVB, copied beside another checkpoint's index: its own header decides, not the index's shard.
+        string single = Beside(Release4B, "ovb-4b.safetensors");
+        string otherShard = Beside(Release4B, "diffusion_pytorch_model-00002-of-00002.safetensors");
+        Func<string, string> read = Reading((Beside(Release4B, "diffusion_pytorch_model.safetensors.index.json"),
+            "{\"weight_map\": {\"x_embedder.weight\": \"diffusion_pytorch_model-00002-of-00002.safetensors\"}}"));
+
+        Assert.Equal(OvbResolver.Size.B4, OvbResolver.SizeOf(single, Having(), read, Headers((single, Header(3072)), (otherShard, Header(6144)))));
+        Assert.Equal(OvbResolver.Size.None, OvbResolver.SizeOf(single, Having(), read, Headers((single, Header(6144)), (otherShard, Header(3072)))));
+    }
+
+    [Theory]
+    // A name carrying both sizes names the one the weights are, as the engine tries only the matched base's fine-tunes.
+    [InlineData(3072, OvbResolver.Size.B4)]
+    [InlineData(4096, OvbResolver.Size.B9)]
+    [InlineData(6144, OvbResolver.Size.None)]
+    [InlineData(0, OvbResolver.Size.None)]
+    public void ANameWithBothSizesKeepsTheOneTheWeightsAre(long hidden, OvbResolver.Size size)
+    {
+        const string path = "models/ovb-4b-vs-9b.safetensors";
+
+        Assert.Equal(size, OvbResolver.SizeOf(path, Having(), Reading(), hidden == 0 ? null : Headers((path, Header(hidden)))));
     }
 
     [Fact]
