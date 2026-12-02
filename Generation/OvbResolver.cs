@@ -249,7 +249,7 @@ public static class OvbResolver
         if (request.SkippedPasses is { Count: > 0 } skipped)
         {
             refusals.Add($"The OVB '{task}' task returns the painted answer at the photo's size and does not run {string.Join(", ", skipped)}. "
-                + "Turn them off, or use OVB Task 'prompt' to run them.");
+                + (skipped.Count == 1 ? "Turn it off, or use OVB Task 'prompt' to run it." : "Turn them off, or use OVB Task 'prompt' to run them."));
         }
         return refusals;
     }

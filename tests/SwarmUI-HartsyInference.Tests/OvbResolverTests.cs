@@ -214,6 +214,8 @@ public sealed class OvbResolverTests
         string refusal = Assert.Single(OvbResolver.Refusals(Request(task, skipped: ["Remove Background", "Refiner Upscale", "SeedVR"])));
         Assert.Contains($"'{OvbResolver.NameOf(task)}'", refusal);
         Assert.Contains("Remove Background, Refiner Upscale, SeedVR", refusal);
+        Assert.Contains("Turn them off", refusal);
+        Assert.Contains("Turn it off", Assert.Single(OvbResolver.Refusals(Request(task, skipped: ["Remove Background"]))));
     }
 
     [Fact]
