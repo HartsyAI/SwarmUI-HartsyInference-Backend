@@ -36,7 +36,7 @@ Video models do not share one folder. Each family has its own location. For exam
 
 Some families, such as Lance 3B, are distributed as a folder of sharded files with an `llm_config.json`. Copy the whole folder into the model folder and refresh the list. Do not copy only one of its files.
 
-Open Vision Banana ships as a diffusers folder of shards (`diffusion_pytorch_model-0000N-of-0000M.safetensors` beside its index and `config.json`). Copy the whole folder into `Stable-Diffusion` and keep `ovb` in its name, as the release does (`OVB-4B-zeroshot`, or `OVB-9B-zeroshot/transformer`): the name is how the backend tells it from FLUX.2 Klein. The size comes from the name, or else from the folder's `config.json`. Each shard is listed; pick any one, and the whole set loads. No conversion is needed.
+Open Vision Banana ships as a diffusers folder of shards (`diffusion_pytorch_model-0000N-of-0000M.safetensors` beside its index and `config.json`). Copy the whole folder into `Stable-Diffusion` and keep `ovb` and the size together in one name, as the release does (`OVB-4B-zeroshot`): no tensor tells OVB from FLUX.2 Klein, so the name decides, with the engine's own rule. That name can be the file's, the folder holding the shards, or, for a diffusers `transformer` folder, the pipeline folder above it when that holds `model_index.json`. `ovb` in a folder and `4b` in a file name do not add up, and a single file's folder does not count, so a plain Klein file in a folder called `OVB` stays Klein. Each shard is listed as Open Vision Banana 4B or 9B; pick any one, and the whole set loads. No conversion is needed. OVB shares its Klein base's compat class, so Klein LoRAs list as compatible.
 
 ## Companion files
 

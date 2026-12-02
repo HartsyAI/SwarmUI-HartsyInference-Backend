@@ -1,75 +1,85 @@
 using System;
 using System.Collections.Generic;
+using System.IO;
 using System.Linq;
 using Hartsy.Extensions.HartsyInferenceBackend.Generation;
 using Xunit;
 
 namespace Hartsy.Extensions.HartsyInferenceBackend.Tests;
 
+/// <summary>Every decision the backend makes about Open Vision Banana. The backend's methods (<c>ModelSupport.IsOvb</c>,
+/// <c>ApplyOvbSchedule</c>, the Init Image Mode in <c>BuildImageRequest</c>, <c>ValidateOvb</c>) read SwarmUI parameters into these
+/// calls and do nothing else, so these tests cover their logic without a SwarmUI host.</summary>
 public sealed class OvbResolverTests
 {
     private const string Shard4B1 = @"E:\Models\Stable-Diffusion\OpenVisionBanana\OVB-4B-zeroshot\diffusion_pytorch_model-00001-of-00002.safetensors";
     private const string Shard4B2 = @"E:\Models\Stable-Diffusion\OpenVisionBanana\OVB-4B-zeroshot\diffusion_pytorch_model-00002-of-00002.safetensors";
-    private const string Shard9B = "models/Stable-Diffusion/OpenVisionBanana/OVB-9B-zeroshot/transformer/diffusion_pytorch_model-00003-of-00004.safetensors";
+    private const string Shard9B = "models/Stable-Diffusion/OVB-9B-zeroshot/transformer/diffusion_pytorch_model-00003-of-00004.safetensors";
+
+    /// <summary>A filesystem with only <paramref name="files"/> in it, compared with either slash.</summary>
+    private static Func<string, bool> Having(params string[] files) =>
+        path => files.Any(file => string.Equals(file.Replace('\\', '/'), path.Replace('\\', '/'), StringComparison.OrdinalIgnoreCase));
 
     [Theory]
     [InlineData(Shard4B1, OvbResolver.Size.B4)]
     [InlineData(Shard4B2, OvbResolver.Size.B4)]
-    // The release's 9B layout: the shards sit in a diffusers transformer folder, named by the folder above it.
-    [InlineData(Shard9B, OvbResolver.Size.B9)]
     [InlineData("models/Stable-Diffusion/ovb-4b.safetensors", OvbResolver.Size.B4)]
-    [InlineData("models/Stable-Diffusion/Open-Vision-Banana-9B.safetensors", OvbResolver.Size.B9)]
-    [InlineData("models/Stable-Diffusion/open_vision_banana/9b/model.safetensors", OvbResolver.Size.None)]
-    [InlineData("models/Stable-Diffusion/OVB_9B/model.safetensors", OvbResolver.Size.B9)]
-    public void TheReleaseLayoutsAndRenamedFilesAreSized(string path, OvbResolver.Size size)
+    [InlineData("models/Stable-Diffusion/OVB_9B.safetensors", OvbResolver.Size.B9)]
+    [InlineData("models/Stable-Diffusion/my ovb 9b fp8.safetensors", OvbResolver.Size.B9)]
+    public void TheReleaseFolderAndRenamedFilesAreSized(string path, OvbResolver.Size size)
     {
         Assert.Equal(size, OvbResolver.SizeOf(path));
+    }
+
+    [Fact]
+    public void ADiffusersTransformerFolderIsNamedByItsPipelineFolderOnlyWhenThatHoldsModelIndex()
+    {
+        // The engine adds the pipeline folder's name only beside model_index.json (CheckpointProbe.AddContainerNames).
+        Assert.Equal(OvbResolver.Size.B9, OvbResolver.SizeOf(Shard9B, Having("models/Stable-Diffusion/OVB-9B-zeroshot/model_index.json")));
+        Assert.Equal(OvbResolver.Size.None, OvbResolver.SizeOf(Shard9B, Having()));
+        Assert.Equal(OvbResolver.Size.None, OvbResolver.SizeOf(Shard9B));
     }
 
     [Theory]
     [InlineData(null)]
     [InlineData("")]
     [InlineData("models/Stable-Diffusion/flux-2-klein-base-4b.safetensors")]
-    [InlineData("models/Stable-Diffusion/Klein/transformer/diffusion_pytorch_model.safetensors")]
+    // The engine's tokens are "ovb" and the size, nothing else: the long spelling is not one of them.
+    [InlineData("models/Stable-Diffusion/Open-Vision-Banana-9B.safetensors")]
     // "ovb" has to be a whole token, not part of a word.
     [InlineData("models/Stable-Diffusion/grovb-4b.safetensors")]
     // Both sizes named: ambiguous, so not claimed.
     [InlineData("models/Stable-Diffusion/ovb-4b-vs-9b.safetensors")]
     [InlineData("models/Stable-Diffusion/OVB-4B-zeroshot/diffusion_pytorch_model.safetensors.index.json")]
     [InlineData("models/Stable-Diffusion/OVB-4B-zeroshot/model.gguf")]
-    // Only the file's own folder (and the one above a transformer folder) is read, not every ancestor.
-    [InlineData("models/OVB-4B/checkpoints/flux2-klein-4b.safetensors")]
     public void OtherFilesAreNotClaimed(string path)
     {
         Assert.Equal(OvbResolver.Size.None, OvbResolver.SizeOf(path));
-        Assert.False(OvbResolver.IsOvbFile(path));
         Assert.Null(OvbResolver.ClassIdOf(path));
     }
 
     [Theory]
-    [InlineData(5, OvbResolver.Size.B4)]
-    [InlineData(8, OvbResolver.Size.B9)]
-    [InlineData(48, OvbResolver.Size.None)]
-    public void AnUnsizedOvbFolderIsSizedFromItsConfig(int layers, OvbResolver.Size size)
+    // A plain Klein file in a folder named for OVB: the folder of a single file is not one of the engine's names.
+    [InlineData("models/Stable-Diffusion/OVB/flux-2-klein-4b.safetensors")]
+    [InlineData("models/Stable-Diffusion/OVB-4B/flux-2-klein-4b.safetensors")]
+    // A shard set's folder is read, but "ovb" in the folder and "4b" in the file do not add up.
+    [InlineData("models/Stable-Diffusion/OVB/klein-4b-00001-of-00002.safetensors")]
+    // Only the file's own folder, not an ancestor.
+    [InlineData("models/OVB-4B/checkpoints/diffusion_pytorch_model-00001-of-00002.safetensors")]
+    // A file named like a shard of one is a single file.
+    [InlineData("models/Stable-Diffusion/OVB-4B/model-00001-of-00001.safetensors")]
+    public void TheFolderAFileSitsInCountsOnlyForAShardSetAndOnlyAsAWholeName(string path)
     {
-        string config = "{\n  \"_class_name\": \"Flux2Transformer2DModel\",\n  \"num_layers\": " + layers + ",\n  \"num_single_layers\": 20\n}";
-        List<string> asked = [];
-        string Read(string path)
-        {
-            asked.Add(path.Replace('\\', '/'));
-            return config;
-        }
-        Assert.Equal(size, OvbResolver.SizeOf("models/OVB-zeroshot/diffusion_pytorch_model-00001-of-00002.safetensors", Read));
-        Assert.Equal(["models/OVB-zeroshot/config.json"], asked);
+        Assert.Equal(OvbResolver.Size.None, OvbResolver.SizeOf(path, Having()));
     }
 
     [Fact]
-    public void AConfigOfAnotherModelOrNoConfigLeavesAnUnsizedFolderUnclaimed()
+    public void TheNamesAreTheFileTheShardFolderAndThePipelineFolder()
     {
-        const string path = "models/OVB-zeroshot/diffusion_pytorch_model-00001-of-00002.safetensors";
-        Assert.Equal(OvbResolver.Size.None, OvbResolver.SizeOf(path));
-        Assert.Equal(OvbResolver.Size.None, OvbResolver.SizeOf(path, _ => null));
-        Assert.Equal(OvbResolver.Size.None, OvbResolver.SizeOf(path, _ => "{\"_class_name\": \"UNet2DConditionModel\", \"num_layers\": 5}"));
+        Assert.Equal(["diffusion_pytorch_model-00001-of-00002", "OVB-4B-zeroshot"], OvbResolver.NamesOf(Shard4B1));
+        Assert.Equal(["flux-2-klein-4b"], OvbResolver.NamesOf("models/OVB/flux-2-klein-4b.safetensors"));
+        Assert.Equal(["diffusion_pytorch_model-00003-of-00004", "transformer", "OVB-9B-zeroshot"],
+            OvbResolver.NamesOf(Shard9B, Having("models/Stable-Diffusion/OVB-9B-zeroshot/model_index.json")));
     }
 
     [Fact]
@@ -77,20 +87,61 @@ public sealed class OvbResolverTests
     {
         // Sent as ModelSpec.Variant, which the engine's variant resolver matches against Flux2Variants.OpenVisionBanana4B/9B.Id.
         Assert.Equal("open-vision-banana-4b", OvbResolver.ClassIdOf(Shard4B1));
-        Assert.Equal("open-vision-banana-9b", OvbResolver.ClassIdOf(Shard9B));
-        Assert.True(OvbResolver.IsCompat("Open-Vision-Banana"));
-        Assert.False(OvbResolver.IsCompat("flux-2-klein-4b"));
+        Assert.Equal("open-vision-banana-9b", OvbResolver.ClassIdOf(OvbResolver.Size.B9));
+        Assert.Null(OvbResolver.ClassIdOf(OvbResolver.Size.None));
+    }
+
+    // ModelSupport.IsOvb is ModelSize(class, compat, file) != None.
+    [Theory]
+    [InlineData(OvbResolver.Class4B, OvbResolver.Klein4BCompat, Shard4B1, OvbResolver.Size.B4)]
+    [InlineData(OvbResolver.Class9B, OvbResolver.Klein9BCompat, "anything.safetensors", OvbResolver.Size.B9)]
+    // A single-file conversion core classes as its Klein base is OVB by name.
+    [InlineData("flux-2-klein-4b", OvbResolver.Klein4BCompat, "models/ovb-4b.safetensors", OvbResolver.Size.B4)]
+    [InlineData("flux-2-klein-9b", OvbResolver.Klein9BCompat, "models/ovb-9b.safetensors", OvbResolver.Size.B9)]
+    // An unclassed file is OVB by name.
+    [InlineData(null, null, "models/ovb-4b.safetensors", OvbResolver.Size.B4)]
+    // The name's size must agree with the Klein class core gave the weights.
+    [InlineData("flux-2-klein-4b", OvbResolver.Klein4BCompat, "models/ovb-9b.safetensors", OvbResolver.Size.None)]
+    // A plain Klein in an OVB folder stays Klein, so it runs at Klein's settings with its init image as Klein reads it.
+    [InlineData("flux-2-klein-4b", OvbResolver.Klein4BCompat, "models/OVB/flux-2-klein-4b.safetensors", OvbResolver.Size.None)]
+    // Another family's class is never re-routed by name.
+    [InlineData("flux-2-dev", "flux-2-dev", "models/ovb-4b.safetensors", OvbResolver.Size.None)]
+    [InlineData("stable-diffusion-xl-v1-base", "stable-diffusion-xl-v1", "models/ovb-4b.safetensors", OvbResolver.Size.None)]
+    public void IsOvbFollowsTheClassThenTheEngineNameRule(string classId, string compatId, string path, OvbResolver.Size size)
+    {
+        Assert.Equal(size, OvbResolver.ModelSize(classId, compatId, path, Having()));
+    }
+
+    [Fact]
+    public void OvbSharesItsKleinBaseCompatClassSoKleinLorasMatch()
+    {
+        // Core's isModelArchCorrect compares compat classes exactly; these are core's FLUX.2 [klein] ids.
+        Assert.Equal("flux-2-klein-4b", OvbResolver.Klein4BCompat);
+        Assert.Equal("flux-2-klein-9b", OvbResolver.Klein9BCompat);
     }
 
     [Theory]
-    [InlineData(null, OvbResolver.Task.Prompt)]
-    [InlineData("prompt", OvbResolver.Task.Prompt)]
-    [InlineData(" Segment ", OvbResolver.Task.Segment)]
-    [InlineData("depth", OvbResolver.Task.Depth)]
-    [InlineData("normals", OvbResolver.Task.Normals)]
-    [InlineData("normal", OvbResolver.Task.Normals)]
-    [InlineData("something", OvbResolver.Task.Prompt)]
-    public void TaskValuesParse(string value, OvbResolver.Task task)
+    [InlineData(true, "auto", "reference")]
+    [InlineData(true, "AUTO", "reference")]
+    [InlineData(true, "reference", "reference")]
+    // An explicit denoise is kept, so the feature check refuses it with the mode the user picked.
+    [InlineData(true, "denoise", "denoise")]
+    [InlineData(false, "auto", "auto")]
+    [InlineData(false, "denoise", "denoise")]
+    public void TheInitImageIsTheReferenceForOvb(bool ovb, string mode, string expected)
+    {
+        Assert.Equal(expected, OvbResolver.InitImageMode(ovb, mode));
+    }
+
+    [Theory]
+    [InlineData(null, OvbResolver.TaskKind.Prompt)]
+    [InlineData("prompt", OvbResolver.TaskKind.Prompt)]
+    [InlineData(" Segment ", OvbResolver.TaskKind.Segment)]
+    [InlineData("depth", OvbResolver.TaskKind.Depth)]
+    [InlineData("normals", OvbResolver.TaskKind.Normals)]
+    [InlineData("normal", OvbResolver.TaskKind.Normals)]
+    [InlineData("something", OvbResolver.TaskKind.Prompt)]
+    public void TaskValuesParse(string value, OvbResolver.TaskKind task)
     {
         Assert.Equal(task, OvbResolver.TaskOf(value));
     }
@@ -99,7 +150,8 @@ public sealed class OvbResolverTests
     public void EveryListedTaskValueParsesToADistinctTaskAndPromptIsTheDefault()
     {
         Assert.Equal("prompt", OvbResolver.TaskValues[0]);
-        Assert.Equal(Enum.GetValues<OvbResolver.Task>().Length, OvbResolver.TaskValues.Select(OvbResolver.TaskOf).Distinct().Count());
+        Assert.Equal(Enum.GetValues<OvbResolver.TaskKind>().Length, OvbResolver.TaskValues.Select(OvbResolver.TaskOf).Distinct().Count());
+        Assert.All(OvbResolver.TaskValues, value => Assert.Equal(value, OvbResolver.NameOf(OvbResolver.TaskOf(value))));
     }
 
     [Theory]
@@ -112,40 +164,70 @@ public sealed class OvbResolverTests
         Assert.Equal(classes, OvbResolver.SegmentClasses(prompt));
     }
 
-    private static OvbResolver.Request Request(OvbResolver.Task task, string prompt = "person,car", string negative = "", bool init = true,
-        int promptImages = 0) => new(task, prompt, negative, init, promptImages);
+    [Fact]
+    public void TheOutputsAreNamedInOrder()
+    {
+        Assert.Equal(["painted segment", "mask: person", "mask: traffic light"],
+            OvbResolver.OutputLabels(OvbResolver.TaskKind.Segment, " person , traffic light", classMasks: true));
+        Assert.Equal(["painted segment"], OvbResolver.OutputLabels(OvbResolver.TaskKind.Segment, "person", classMasks: false));
+        Assert.Equal(["painted depth"], OvbResolver.OutputLabels(OvbResolver.TaskKind.Depth, "ignored", classMasks: true));
+    }
+
+    private static OvbResolver.Request Request(OvbResolver.TaskKind task, string prompt = "person,car", string negative = "",
+        bool init = true, int promptImages = 0, bool seamless = false, IReadOnlyList<string> skipped = null) =>
+        new(task, prompt, negative, init, promptImages, seamless, skipped);
 
     [Theory]
-    [InlineData(OvbResolver.Task.Segment)]
-    [InlineData(OvbResolver.Task.Depth)]
-    [InlineData(OvbResolver.Task.Normals)]
-    [InlineData(OvbResolver.Task.Prompt)]
-    public void AWellFormedRequestPasses(OvbResolver.Task task)
+    [InlineData(OvbResolver.TaskKind.Segment)]
+    [InlineData(OvbResolver.TaskKind.Depth)]
+    [InlineData(OvbResolver.TaskKind.Normals)]
+    [InlineData(OvbResolver.TaskKind.Prompt)]
+    public void AWellFormedRequestPasses(OvbResolver.TaskKind task)
     {
         Assert.Empty(OvbResolver.Refusals(Request(task)));
+        Assert.Empty(OvbResolver.Refusals(Request(task, skipped: [])));
     }
 
     [Fact]
     public void DepthAndNormalsIgnoreThePrompt()
     {
-        Assert.Empty(OvbResolver.Refusals(Request(OvbResolver.Task.Depth, prompt: "")));
-        Assert.Empty(OvbResolver.Refusals(Request(OvbResolver.Task.Normals, prompt: null)));
+        Assert.Empty(OvbResolver.Refusals(Request(OvbResolver.TaskKind.Depth, prompt: "")));
+        Assert.Empty(OvbResolver.Refusals(Request(OvbResolver.TaskKind.Normals, prompt: null)));
     }
 
     [Fact]
-    public void ANegativePromptIsRefusedOnEveryTask()
+    public void ANegativePromptAndSeamlessTilingAreRefusedOnEveryTask()
     {
-        foreach (OvbResolver.Task task in Enum.GetValues<OvbResolver.Task>())
+        foreach (OvbResolver.TaskKind task in Enum.GetValues<OvbResolver.TaskKind>())
         {
             Assert.Contains("Negative Prompt", Assert.Single(OvbResolver.Refusals(Request(task, negative: "blurry"))));
+            Assert.Contains("Seamless Tileable", Assert.Single(OvbResolver.Refusals(Request(task, seamless: true))));
         }
     }
 
     [Theory]
-    [InlineData(OvbResolver.Task.Segment)]
-    [InlineData(OvbResolver.Task.Depth)]
-    [InlineData(OvbResolver.Task.Normals)]
-    public void ATaskWithoutAPhotoIsRefused(OvbResolver.Task task)
+    [InlineData(OvbResolver.TaskKind.Segment)]
+    [InlineData(OvbResolver.TaskKind.Depth)]
+    [InlineData(OvbResolver.TaskKind.Normals)]
+    public void ATaskRefusesTheFinishingPassesItWouldSkip(OvbResolver.TaskKind task)
+    {
+        string refusal = Assert.Single(OvbResolver.Refusals(Request(task, skipped: ["Remove Background", "Refiner Upscale", "SeedVR"])));
+        Assert.Contains($"'{OvbResolver.NameOf(task)}'", refusal);
+        Assert.Contains("Remove Background, Refiner Upscale, SeedVR", refusal);
+    }
+
+    [Fact]
+    public void ThePromptTaskRunsTheFinishingPasses()
+    {
+        // GenerateImage applies them on the prompt path, so nothing is refused there.
+        Assert.Empty(OvbResolver.Refusals(Request(OvbResolver.TaskKind.Prompt, skipped: ["Remove Background"])));
+    }
+
+    [Theory]
+    [InlineData(OvbResolver.TaskKind.Segment)]
+    [InlineData(OvbResolver.TaskKind.Depth)]
+    [InlineData(OvbResolver.TaskKind.Normals)]
+    public void ATaskWithoutAPhotoIsRefused(OvbResolver.TaskKind task)
     {
         Assert.Contains("Init Image", Assert.Single(OvbResolver.Refusals(Request(task, init: false))));
     }
@@ -153,7 +235,7 @@ public sealed class OvbResolverTests
     [Fact]
     public void ATaskRefusesPromptImages()
     {
-        Assert.Contains("prompt images", Assert.Single(OvbResolver.Refusals(Request(OvbResolver.Task.Depth, promptImages: 1))));
+        Assert.Contains("prompt images", Assert.Single(OvbResolver.Refusals(Request(OvbResolver.TaskKind.Depth, promptImages: 1))));
     }
 
     [Theory]
@@ -161,36 +243,62 @@ public sealed class OvbResolverTests
     [InlineData(" , ")]
     public void SegmentWithoutClassesIsRefused(string prompt)
     {
-        Assert.Contains("comma-separated", Assert.Single(OvbResolver.Refusals(Request(OvbResolver.Task.Segment, prompt: prompt))));
+        Assert.Contains("comma-separated", Assert.Single(OvbResolver.Refusals(Request(OvbResolver.TaskKind.Segment, prompt: prompt))));
     }
 
     [Fact]
     public void ThePromptTaskNeedsAPromptButNoPhoto()
     {
-        Assert.Contains("task prompt", Assert.Single(OvbResolver.Refusals(Request(OvbResolver.Task.Prompt, prompt: " "))));
-        Assert.Empty(OvbResolver.Refusals(Request(OvbResolver.Task.Prompt, init: false)));
+        Assert.Contains("task prompt", Assert.Single(OvbResolver.Refusals(Request(OvbResolver.TaskKind.Prompt, prompt: " "))));
+        Assert.Empty(OvbResolver.Refusals(Request(OvbResolver.TaskKind.Prompt, init: false)));
     }
 
     // SwarmUI's generic defaults are Steps 20 and CFG 7; the engine descriptor's for OVB are 28 and 3.5.
-    private static OvbResolver.Setting Steps(double? requested) => new("Steps", requested, 20, 28);
-    private static OvbResolver.Setting Cfg(double? requested) => new("CFG Scale", requested, 7, 3.5);
+    private static OvbResolver.Schedule Schedule(double? steps, double? cfg, double? modelSteps = 28, double? modelCfg = 3.5) =>
+        OvbResolver.ScheduleFor(steps, cfg, 20, 7, modelSteps, modelCfg);
 
     [Fact]
     public void SwarmDefaultsGiveWayToTheReleaseSettings()
     {
-        Assert.Equal(28, OvbResolver.Effective(Steps(20)));
-        Assert.Equal(3.5, OvbResolver.Effective(Cfg(7)));
-        Assert.Equal(28, OvbResolver.Effective(Steps(null)));
+        OvbResolver.Schedule schedule = Schedule(20, 7);
+        Assert.Equal((28, 3.5), (schedule.Steps, schedule.Cfg));
         Assert.Equal("Open Vision Banana runs at its release settings, replacing SwarmUI's defaults: Steps 20 -> 28, CFG Scale 7 -> 3.5. Set another value to override.",
-            OvbResolver.ReplacedDefaultsNote([Steps(20), Cfg(7)]));
+            schedule.Note);
+    }
+
+    [Fact]
+    public void UnsetValuesTakeTheReleaseSettingsWithoutANote()
+    {
+        OvbResolver.Schedule schedule = Schedule(null, null);
+        Assert.Equal((28, 3.5), (schedule.Steps, schedule.Cfg));
+        Assert.Null(schedule.Note);
     }
 
     [Fact]
     public void AUserValueIsKept()
     {
-        Assert.Equal(12, OvbResolver.Effective(Steps(12)));
-        Assert.Equal(5, OvbResolver.Effective(Cfg(5)));
-        Assert.Null(OvbResolver.ReplacedDefaultsNote([Steps(12), Cfg(3.5), Steps(null)]));
+        OvbResolver.Schedule schedule = Schedule(12, 5);
+        Assert.Equal((12, 5.0), (schedule.Steps, schedule.Cfg));
+        Assert.Null(schedule.Note);
+    }
+
+    [Fact]
+    public void ApplyingTheScheduleTwiceLogsOnceAndKeepsTheValues()
+    {
+        // ApplyOvbSchedule writes the result back to the request's params; the next call reads 28 / 3.5 as the user's.
+        OvbResolver.Schedule first = Schedule(20, 7);
+        OvbResolver.Schedule second = Schedule(first.Steps, first.Cfg);
+        Assert.NotNull(first.Note);
+        Assert.Null(second.Note);
+        Assert.Equal((first.Steps, first.Cfg), (second.Steps, second.Cfg));
+    }
+
+    [Fact]
+    public void WithoutTheEnginesDescriptorTheReleaseSettingsStillApply()
+    {
+        OvbResolver.Schedule schedule = Schedule(20, 7, modelSteps: null, modelCfg: null);
+        Assert.Equal((OvbResolver.ReleaseSteps, OvbResolver.ReleaseCfg), (schedule.Steps, schedule.Cfg));
+        Assert.Equal((28, 3.5), (OvbResolver.ReleaseSteps, OvbResolver.ReleaseCfg));
     }
 
     [Theory]
@@ -202,5 +310,18 @@ public sealed class OvbResolverTests
     public void SeedsMapToTheEngineRange(long seed, int expected)
     {
         Assert.Equal(expected, OvbResolver.EngineSeed(seed, () => 77));
+    }
+
+    [Theory]
+    [InlineData(-1L, -1L)]
+    [InlineData(42L, 42L)]
+    [InlineData(int.MaxValue + 5L, 5L)]
+    public void ThePromptPathFoldsSeedsTheSameWay(long seed, long expected)
+    {
+        Assert.Equal(expected, OvbResolver.FoldSeed(seed));
+        if (seed >= 0)
+        {
+            Assert.Equal(OvbResolver.EngineSeed(seed, () => 0), OvbResolver.FoldSeed(seed));
+        }
     }
 }

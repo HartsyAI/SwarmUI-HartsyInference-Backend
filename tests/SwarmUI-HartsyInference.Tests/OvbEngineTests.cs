@@ -1,14 +1,18 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Text.RegularExpressions;
 using System.Threading;
 using System.Threading.Tasks;
 using Hartsy.Extensions.HartsyInferenceBackend.Generation;
 using HartsyInference.Engine;
 using HartsyInference.Engine.Catalog;
 using HartsyInference.Engine.Dispatch;
+using HartsyInference.Engine.Features;
 using HartsyInference.Engine.Recipes;
+using HartsyInference.Engine.Recipes.Image;
 using HartsyInference.Engine.Requests;
+using HartsyInference.Engine.Variants;
 using HartsyInference.Engine.Vision.OpenVisionBanana;
 using Xunit;
 
@@ -59,16 +63,25 @@ public sealed class OvbEngineTests
         return new ImageData { Rgb = rgb, Width = width, Height = height };
     }
 
-    /// <summary>A stand-in generator: records each request and paints the left half in the legend's first colour (or grey).</summary>
+    /// <summary>A stand-in generator: records each request and paints the left half in the colour the prompt's legend gives
+    /// <see cref="PaintClass"/> (grey when unset or absent). Reading the colour from the prompt keeps the engine's legend
+    /// formula out of these tests.</summary>
     private sealed class Painter
     {
         public List<ImageRequest> Requests { get; } = [];
 
-        public (byte R, byte G, byte B) Paint { get; set; } = (128, 128, 128);
+        public string PaintClass { get; init; }
 
         public Task<ImageResult> Render(ImageRequest request, CancellationToken cancel)
         {
             Requests.Add(request);
+            (byte R, byte G, byte B) Paint = (128, 128, 128);
+            Match colour = PaintClass is null ? Match.Empty
+                : Regex.Match(request.Prompt, $"\"{Regex.Escape(PaintClass)}\": \\[(\\d+),(\\d+),(\\d+)\\]");
+            if (colour.Success)
+            {
+                Paint = (byte.Parse(colour.Groups[1].Value), byte.Parse(colour.Groups[2].Value), byte.Parse(colour.Groups[3].Value));
+            }
             ImageData photo = request.Img2Img.InitImage;
             // The model paints at its own size; the perception code resizes back to the photo's.
             int width = photo.Width / 2, height = photo.Height / 2;
@@ -99,14 +112,13 @@ public sealed class OvbEngineTests
     public async Task SegmentSendsTheReleasePromptForTheClassesAndReturnsThePaintedMapAndOneMaskPerClass()
     {
         string[] classes = ["person", "car", "bus", "bicycle", "dog"];
-        IReadOnlyList<OvbLegendEntry> legend = OvbLegend.Build(classes, 0 * 7919);
-        Painter painter = new() { Paint = (legend[0].R, legend[0].G, legend[0].B) };
+        Painter painter = new() { PaintClass = "person" };
         ImageData photo = Photo();
-        OvbGenerator.Output output = await OvbGenerator.RunAsync(OvbResolver.Task.Segment, BaseRequest("person,car,bus,bicycle,dog"), photo,
+        OvbGenerator.Output output = await OvbGenerator.RunAsync(OvbResolver.TaskKind.Segment, BaseRequest("person,car,bus,bicycle,dog"), photo,
             seed: 0, classMasks: true, painter.Render, CancellationToken.None);
 
         ImageRequest sent = Assert.Single(painter.Requests);
-        Assert.Equal(OvbPrompts.SemanticSegmentation(legend), sent.Prompt);
+        Assert.Equal(await EnginePrompt(classes, seed: 0), sent.Prompt);
         Assert.Equal(sent.Prompt, output.Prompt);
         Assert.Equal(0, sent.Seed);
         Assert.Equal(Img2ImgMode.Reference, sent.Img2Img.Mode);
@@ -130,16 +142,49 @@ public sealed class OvbEngineTests
     public async Task SegmentWithoutMasksReturnsThePaintedMapAlone()
     {
         Painter painter = new();
-        OvbGenerator.Output output = await OvbGenerator.RunAsync(OvbResolver.Task.Segment, BaseRequest("person,dog"), Photo(), seed: 3,
+        OvbGenerator.Output output = await OvbGenerator.RunAsync(OvbResolver.TaskKind.Segment, BaseRequest("person,dog"), Photo(), seed: 3,
             classMasks: false, painter.Render, CancellationToken.None);
         Assert.Single(output.Images);
-        Assert.Equal(OvbPrompts.SemanticSegmentation(OvbLegend.Build(["person", "dog"], 3 * 7919)), Assert.Single(painter.Requests).Prompt);
+        Assert.Equal(await EnginePrompt(["person", "dog"], seed: 3), Assert.Single(painter.Requests).Prompt);
+    }
+
+    /// <summary>The prompt the engine's own perception code (what <c>hartsy vision --mode segment</c> runs) sends for these classes
+    /// at this seed, read from a recording generator rather than rebuilt from the legend's private formula.</summary>
+    private static async Task<string> EnginePrompt(IReadOnlyList<string> classes, int seed)
+    {
+        Painter recorder = new();
+        await OvbPerception.SegmentAsync(recorder.Render, Photo(), classes, legends: 1, seed, OvbSemsegStyle.Quickstart, CancellationToken.None);
+        return recorder.Requests[0].Prompt;
     }
 
     [Theory]
-    [InlineData(OvbResolver.Task.Depth, OvbPrompts.Depth)]
-    [InlineData(OvbResolver.Task.Normals, OvbPrompts.Normals)]
-    public async Task DepthAndNormalsSendTheReleasePromptWhateverWasTyped(OvbResolver.Task task, string prompt)
+    [InlineData("OVB-4B-zeroshot")]
+    [InlineData("ovb_9b")]
+    [InlineData("my ovb 4b fp8")]
+    [InlineData("Open-Vision-Banana-4B")]
+    [InlineData("OVB")]
+    [InlineData("grovb-4b")]
+    [InlineData("flux-2-klein-4b")]
+    [InlineData("ovb-4b-vs-9b")]
+    public void ANameIsOvbExactlyWhenTheEnginesTokenSetsSaySo(string name)
+    {
+        // The engine's rule: one name holds every token of a variant's FilenameTokenSets, split by ModelVariantResolver.Tokenize.
+        bool Engine(ModelVariant variant)
+        {
+            HashSet<string> tokens = new(ModelVariantResolver.Tokenize(name), StringComparer.OrdinalIgnoreCase);
+            return variant.FilenameTokenSets.Any(set => set.All(tokens.Contains));
+        }
+        bool b4 = Engine(Flux2Variants.OpenVisionBanana4B), b9 = Engine(Flux2Variants.OpenVisionBanana9B);
+        OvbResolver.Size expected = b4 == b9 ? OvbResolver.Size.None : b4 ? OvbResolver.Size.B4 : OvbResolver.Size.B9;
+        Assert.Equal(expected, OvbResolver.SizeOf($"models/Stable-Diffusion/{name}.safetensors"));
+        Assert.Equal(OvbResolver.Class4B, Flux2Variants.OpenVisionBanana4B.Id);
+        Assert.Equal(OvbResolver.Class9B, Flux2Variants.OpenVisionBanana9B.Id);
+    }
+
+    [Theory]
+    [InlineData(OvbResolver.TaskKind.Depth, OvbPrompts.Depth)]
+    [InlineData(OvbResolver.TaskKind.Normals, OvbPrompts.Normals)]
+    public async Task DepthAndNormalsSendTheReleasePromptWhateverWasTyped(OvbResolver.TaskKind task, string prompt)
     {
         Painter painter = new();
         ImageData photo = Photo();

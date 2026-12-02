@@ -49,8 +49,6 @@ public static class ModelClassRegistrations
     /// <summary>Iris-Z-big model class ID (FLUX.2 Dev fine-tune).</summary>
     public const string IrisZBigClassId = "iris-z-big";
 
-    /// <summary>Open Vision Banana compat class ID (FunAILab's FLUX.2 [klein] Base fine-tunes that paint segmentation, depth and normals). Matched by name, see <see cref="OvbResolver"/>.</summary>
-    public const string OvbCompatClassId = OvbResolver.CompatClassId;
 
     /// <summary>Registers every extension-owned model class. Call once, at pre-init, and only for classes core does not define: <c>T2IModelClassSorter.Register</c> and <c>RegisterCompat</c> use <c>Dictionary.Add</c>, so re-registering an ID throws.</summary>
     public static void RegisterAll()
@@ -225,44 +223,31 @@ public static class ModelClassRegistrations
 
     /// <summary>Open Vision Banana 4B and 9B (FunAILab/Open-Vision-Banana, FLUX non-commercial licence). The release is a diffusers
     /// shard folder: its keys use diffusers names, which core's FLUX.2 detectors do not read, so core leaves the shards unclassed and
-    /// these classes take them by name. Every shard of the folder is claimed, since the engine opens the whole set from any one. The
-    /// class ids are the engine's variant ids, so the class is also the variant hint. A single-file conversion core does class as
-    /// FLUX.2 Klein is routed here by name in <see cref="ModelSupport.CompatIdOf"/>.</summary>
+    /// these classes take them by name (<see cref="OvbResolver.SizeOf"/>, the engine's rule). Every shard of the folder is claimed,
+    /// since the engine opens the whole set from any one. The class ids are the engine's variant ids, so the class is also the
+    /// variant hint. Each shares its Klein base's compat class: OVB is a full fine-tune of it, so Klein LoRAs list as compatible and
+    /// the engine's FLUX.2 family serves it. A single-file conversion core classes as FLUX.2 Klein is recognised by name in
+    /// <see cref="ModelSupport.IsOvb"/>.</summary>
     private static void RegisterOpenVisionBanana()
     {
-        T2IModelCompatClass compat = T2IModelClassSorter.RegisterCompat(new() { ID = OvbCompatClassId, ShortCode = "OVB", LorasTargetTextEnc = false, VaeFamily = T2IModelClassSorter.VaeFlux2 });
         T2IModelClassSorter.Register(new T2IModelClass
         {
             ID = OvbResolver.Class4B,
-            CompatClass = compat,
+            CompatClass = T2IModelClassSorter.CompatFlux2Klein4B,
             Name = "Open Vision Banana 4B",
             StandardWidth = 1024,
             StandardHeight = 1024,
-            IsThisModelOfClass = (model, header) => OvbResolver.SizeOf(model?.RawFilePath, ReadSmallFile) == OvbResolver.Size.B4,
+            IsThisModelOfClass = (model, header) => OvbResolver.SizeOf(model?.RawFilePath, File.Exists) == OvbResolver.Size.B4,
         });
         T2IModelClassSorter.Register(new T2IModelClass
         {
             ID = OvbResolver.Class9B,
-            CompatClass = compat,
+            CompatClass = T2IModelClassSorter.CompatFlux2Klein9B,
             Name = "Open Vision Banana 9B",
             StandardWidth = 1024,
             StandardHeight = 1024,
-            IsThisModelOfClass = (model, header) => OvbResolver.SizeOf(model?.RawFilePath, ReadSmallFile) == OvbResolver.Size.B9,
+            IsThisModelOfClass = (model, header) => OvbResolver.SizeOf(model?.RawFilePath, File.Exists) == OvbResolver.Size.B9,
         });
-    }
-
-    /// <summary>A small text file's contents, or null when it is missing, unreadable or larger than 64 KiB.</summary>
-    internal static string ReadSmallFile(string path)
-    {
-        try
-        {
-            FileInfo info = new(path);
-            return info.Exists && info.Length <= 64 * 1024 ? File.ReadAllText(path) : null;
-        }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-        {
-            return null;
-        }
     }
 
     /// <summary>True for an Iris-Z checkpoint of the given build: its header carries the modality embedding at that hidden size, or the file sits in a release folder whose <c>config.json</c> names the variant.</summary>

@@ -41,7 +41,7 @@ public static class OvbGenerator
 
     /// <summary>Runs <paramref name="task"/> on <paramref name="photo"/>. <paramref name="generate"/> renders one image request; it
     /// receives <paramref name="baseRequest"/> with the task's prompt, seed and photo in place.</summary>
-    public static async Task<Output> RunAsync(OvbResolver.Task task, ImageRequest baseRequest, ImageData photo, int seed, bool classMasks,
+    public static async Task<Output> RunAsync(OvbResolver.TaskKind task, ImageRequest baseRequest, ImageData photo, int seed, bool classMasks,
         Func<ImageRequest, CancellationToken, Task<ImageResult>> generate, CancellationToken cancel)
     {
         ArgumentNullException.ThrowIfNull(baseRequest);
@@ -62,7 +62,7 @@ public static class OvbGenerator
         }
         switch (task)
         {
-            case OvbResolver.Task.Segment:
+            case OvbResolver.TaskKind.Segment:
             {
                 IReadOnlyList<string> classes = OvbResolver.SegmentClasses(baseRequest.Prompt);
                 OvbSegmentation segmentation = await OvbPerception.SegmentAsync(Render, photo, classes, legends: 1, seed,
@@ -74,12 +74,12 @@ public static class OvbGenerator
                 }
                 return new Output(images, sentPrompt);
             }
-            case OvbResolver.Task.Depth:
+            case OvbResolver.TaskKind.Depth:
             {
                 OvbDepth depth = await OvbPerception.DepthAsync(Render, photo, seed, cancel).ConfigureAwait(false);
                 return new Output([depth.Painted], sentPrompt);
             }
-            case OvbResolver.Task.Normals:
+            case OvbResolver.TaskKind.Normals:
             {
                 OvbNormals normals = await OvbPerception.NormalsAsync(Render, photo, seed, cancel).ConfigureAwait(false);
                 return new Output([normals.Painted], sentPrompt);
