@@ -777,6 +777,20 @@ public class HartsyInferenceBackend : AbstractT2IBackend
             {
                 throw new SwarmReadableErrorException(DescribeVramFailure(only, family));
             }
+            catch (OutOfHostMemoryException hostShort)
+            {
+                // The engine refused before loading: the weight copies cannot fit this machine's RAM, so a retry or another GPU cannot help
+                // (the check is against total RAM, not what other models hold). A readable error ends this request only; the backend stays up.
+                HartsyLogs.Warning($"Refused '{model.Name}': {hostShort.Message}");
+                throw new SwarmUserErrorException(HostMemoryFailure.Describe(hostShort.Message, hostShort.RequiredBytes, hostShort.TotalBytes));
+            }
+            catch (InvalidOperationException cacheRefused) when (HostMemoryFailure.IsFastFramesHostCacheRefusal(cacheRefused))
+            {
+                // FastFrames' offloaded frame cache does not fit host memory. The engine throws this one as a plain InvalidOperationException,
+                // so it is told apart by its message; without this it would reach Swarm as an unknown error with a logged stack trace.
+                HartsyLogs.Warning($"Refused '{model.Name}': {cacheRefused.Message}");
+                throw new SwarmUserErrorException(HostMemoryFailure.DescribeFastFramesCache(cacheRefused.Message));
+            }
             catch (NotSupportedException unsupported)
             {
                 // Backstop for sampler/schedule refusals ValidateSamplingChoice missed. Some families accept a selection on
@@ -1047,7 +1061,7 @@ public class HartsyInferenceBackend : AbstractT2IBackend
                 height = restored.Height;
             }
         }
-        catch (Exception ex) when (ex is not OperationCanceledException and not OutOfVramException and not SwarmReadableErrorException)
+        catch (Exception ex) when (ex is not OperationCanceledException and not OutOfVramException and not OutOfHostMemoryException and not SwarmReadableErrorException)
         {
             throw new SwarmReadableErrorException($"HartsyInference: the SeedVR2 restore pass ({restoreModel}) failed: {ex.Message}");
         }
@@ -1148,7 +1162,7 @@ public class HartsyInferenceBackend : AbstractT2IBackend
             }
             return (restored, width, height);
         }
-        catch (Exception ex) when (ex is not OperationCanceledException and not OutOfVramException and not SwarmReadableErrorException)
+        catch (Exception ex) when (ex is not OperationCanceledException and not OutOfVramException and not OutOfHostMemoryException and not SwarmReadableErrorException)
         {
             throw new SwarmReadableErrorException($"HartsyInference: the SeedVR2 pass ({settings.RestoreModelId}) failed: {ex.Message}");
         }
@@ -1233,14 +1247,14 @@ public class HartsyInferenceBackend : AbstractT2IBackend
         return alpha;
     }
 
-    /// <summary>One vision call with readable failure text. VRAM and cancellation errors pass through so the retry and cancel paths still see them.</summary>
+    /// <summary>One vision call with readable failure text. VRAM, host-memory and cancellation errors pass through so the retry, refusal and cancel paths still see them.</summary>
     private async Task<VisionResult> RunVision(ModelSpec spec, VisionRequest request, string label, CancellationToken cancel)
     {
         try
         {
             return await _engine.Vision.RunAsync(spec, request, cancel);
         }
-        catch (Exception ex) when (ex is not OperationCanceledException and not OutOfVramException and not SwarmReadableErrorException)
+        catch (Exception ex) when (ex is not OperationCanceledException and not OutOfVramException and not OutOfHostMemoryException and not SwarmReadableErrorException)
         {
             throw new SwarmReadableErrorException($"HartsyInference: the {label} pass failed: {ex.Message}");
         }
