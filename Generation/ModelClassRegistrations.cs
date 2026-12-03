@@ -148,9 +148,14 @@ public static class ModelClassRegistrations
         });
     }
 
-    /// <summary>MovieRoll. Core's Hunyuan Image detector claims the DiT's keys and runs first, so a scan keeps that class: the user assigns this
-    /// one with a <c>modelspec.architecture</c> entry (see <see cref="MovieRollResolver.Refusals"/>). The detector applies only where core's does
-    /// not. Routing is in <see cref="ModelSupport.CompatIdOf"/>.</summary>
+    /// <summary>The core class whose detector claims the MovieRoll DiT's keys (it is HunyuanVideo-1.5's DiT and core classes it as Hunyuan Image).</summary>
+    private const string CoreHunyuanImageClassId = "hunyuan-image-2_1";
+
+    /// <summary>MovieRoll. Core's Hunyuan Image detector claims the DiT's keys and is registered first, and SwarmUI takes the first class that matches, so a scan
+    /// would class the file as an image model (the gen page then sends an image resolution and hides the video group) until the user wrote a
+    /// <c>modelspec.architecture</c> entry by hand. The detector here is path and key specific, so the core class is made to step aside for a file in a MovieRoll
+    /// layout (<see cref="MovieRollResolver.IsMovieRollFile"/>) and this one claims it. A file scanned before this ran keeps its cached class until
+    /// the user presses Reset Model Metadata (see <see cref="MovieRollResolver.Refusals"/>). Routing is in <see cref="ModelSupport.CompatIdOf"/>.</summary>
     private static void RegisterMovieRoll()
     {
         T2IModelCompatClass compat = T2IModelClassSorter.RegisterCompat(new() { ID = MovieRollCompatClassId, ShortCode = "MovieR", LorasTargetTextEnc = false, IsText2Video = true });
@@ -163,6 +168,15 @@ public static class ModelClassRegistrations
             StandardHeight = 480,
             IsThisModelOfClass = (model, header) => header.ContainsKey("byt5_in.fc1.bias") && MovieRollResolver.IsMovieRollFile(model?.RawFilePath),
         });
+        // Replacing a value keeps its place in the dictionary, so the class order core registered is unchanged.
+        if (T2IModelClassSorter.ModelClasses.TryGetValue(CoreHunyuanImageClassId, out T2IModelClass core))
+        {
+            Func<T2IModel, JObject, bool> coreDetector = core.IsThisModelOfClass;
+            T2IModelClassSorter.ModelClasses[CoreHunyuanImageClassId] = core with
+            {
+                IsThisModelOfClass = (model, header) => !MovieRollResolver.IsMovieRollFile(model?.RawFilePath) && coreDetector(model, header),
+            };
+        }
     }
 
     /// <summary>LongCat-Video-Avatar 1.5 and 1.6. Core may class these DiT shards as Wan, so the match is by folder: a shard in a
