@@ -24,6 +24,7 @@
         <Compile Include="..\..\Generation\LongCatVideoResolver.cs" Link="LongCatVideoResolver.cs" />
         <Compile Include="..\..\Generation\MovieRollResolver.cs" Link="MovieRollResolver.cs" />
         <Compile Include="..\..\Generation\OvbResolver.cs" Link="OvbResolver.cs" />
+        <Compile Include="..\..\Generation\RemoveBackgroundMatters.cs" Link="RemoveBackgroundMatters.cs" />
         <!-- Engine types only, no SwarmUI ones. -->
         <Compile Include="..\..\Generation\OvbGenerator.cs" Link="OvbGenerator.cs" />
     </ItemGroup>

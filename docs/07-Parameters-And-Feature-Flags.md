@@ -25,8 +25,12 @@ engine's request contract has no slot for that, so `GenerateImage` runs them its
 after `Images.GenerateAsync` (and after the SeedVR2 restore pass, when that is on):
 
 - **`removebackground`** ("Remove Background", core says "internally uses RemBG") —
-  the engine's RMBG-1.4 matte (`VisionMode.BackgroundRemoval`, `ImageData.Alpha`)
-  over the original colours, returned as an RGBA PNG. Runs at Init Image Creativity 0
+  the engine's matte (`VisionMode.BackgroundRemoval`, `ImageData.Alpha`; RMBG-1.4 unless
+  **Remove Background Model** picks another) over the original colours, returned as an RGBA PNG.
+  **Remove Background Model** (shown once Remove Background is on) lists the engine catalog entries
+  flagged `BackgroundRemoval`: `rmbg` (RMBG-1.4, default), `rmbg3-int8` and `rmbg3` (Bria RMBG 3.0, an 8B
+  diffusion editor that draws the matte; CC BY-NC 4.0, non-commercial). The RMBG 3.0 builds are large, so the
+  backend evicts the cached generator (`FreeMemory`) before they load, as the engine does for its own post step. Runs at Init Image Creativity 0
   as well, because the engine's init-image short-circuit happens before this.
 - **`refinerupscale`** with **no** refiner model — a pixel-space enlargement to
   `width×factor` by `height×factor`: Real-ESRGAN (x2plus up to 2×, x4plus above)
