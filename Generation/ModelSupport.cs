@@ -733,8 +733,8 @@ public static class ModelSupport
         }
         if (familyId == LongCatAvatarResolver.Family15 && LongCatAvatarResolver.IsAvatarDitFile(model.RawFilePath))
         {
-            // The engine takes the DiT folder, and the INT8 folder with loraA/loraB selects 1.6. A layout the resolver refuses stays 1.5 here,
-            // so ValidateVideo can refuse it with the message.
+            // The engine takes the DiT folder; the LoRA layout picks 1.5 or 1.6 and the folder INT8 or BF16 (one of the engine's four avatar rows).
+            // A layout the resolver refuses stays 1.5 here, so ValidateVideo can refuse it with the message.
             try
             {
                 LongCatAvatarResolver.Resolution resolution = LongCatAvatarResolver.Resolve(model.RawFilePath, File.Exists);
