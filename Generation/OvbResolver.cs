@@ -118,6 +118,16 @@ public static class OvbResolver
         _ => null,
     };
 
+    /// <summary>The Klein compat class an OVB build shares, or null for <see cref="Size.None"/>. The backend routes an OVB model
+    /// that SwarmUI left without a class (its metadata cache keeps the class from the scan before the OVB classes existed, until
+    /// the file changes) through this, so it dispatches as the classed shards do.</summary>
+    public static string CompatOf(Size size) => size switch
+    {
+        Size.B4 => Klein4BCompat,
+        Size.B9 => Klein9BCompat,
+        _ => null,
+    };
+
     /// <summary>The names the engine reads a checkpoint's build from (<c>CheckpointProbe.FileNames</c>): the file's own name; for a
     /// shard, its folder's; and, when that folder sits in a diffusers pipeline folder, the pipeline folder's.
     /// <paramref name="fileExists"/> answers whether the pipeline folder holds <c>model_index.json</c> (null: it does not).</summary>

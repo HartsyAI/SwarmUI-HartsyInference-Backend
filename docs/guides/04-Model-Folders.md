@@ -43,7 +43,11 @@ Open Vision Banana ships as a diffusers folder of shards (`diffusion_pytorch_mod
 - **A folder named for it.** Shards copied without their manifest must sit in a folder whose name carries `ovb` and the size as whole words, split on `-`, `_`, `.` or spaces: `OVB-4B-zeroshot`, `ovb_9b`.
 - **A single file** must carry them in its own name: `ovb-4b.safetensors`.
 
+If SwarmUI listed the OVB shards before this extension knew OVB, it keeps them with no architecture: SwarmUI caches a model's class until the file changes. The backend still runs them as OVB, but the gen page shows the right parameters only after **Utilities** > **Reset All Metadata** (or after the files change) and a model refresh.
+
 The manifest marks only the files it lists, so a plain Klein file copied beside it stays Klein. `ovb` in a folder and `4b` in a file name do not add up. A file's folder counts only for a set of shards, and a folder above the shard folder counts only when it holds `model_index.json`. The size in a name must match the weights: `ovb-9b` on Klein 4B weights is not OVB. Each shard is listed as Open Vision Banana 4B or 9B; pick any one, and the whole set loads. No conversion is needed. OVB shares its Klein base's compat class, so Klein LoRAs list as compatible.
+
+FastFrames (Apple, text-to-video) is a folder of three files: the generator (`framewise-2step.pt` for S, `dit.safetensors` for L), `kv_refiner.safetensors` and `pixel_decoder.safetensors`. The engine downloads it to `FastFrames/fastframes-s/` and `FastFrames/fastframes-l/` in the model root, beside `Stable-Diffusion`. The backend adds that `FastFrames` folder to the model list, so it is listed as `fastframes-s/...` and `fastframes-l/...` with no copying. A FastFrames folder copied into `Stable-Diffusion` works too. Pick any file of the folder; the backend runs the generator beside it. In the API, `"model": "fastframes-s"` (or `fastframes-l`) is enough: SwarmUI picks the shortest listed name that contains it. After you change **Paths** in Server Configuration, refresh the model list once to list FastFrames again.
 
 ## Companion files
 

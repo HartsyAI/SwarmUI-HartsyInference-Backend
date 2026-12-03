@@ -150,6 +150,40 @@ public class HartsyInference : Extension
         HartsyLogs.Init("Starting up.");
         // Model classes must be registered before model folders are scanned.
         Generation.ModelClassRegistrations.RegisterAll();
+        // Subscribed here, before BuildModelLists creates the model handlers, so on every refresh this runs before the
+        // Stable-Diffusion handler rescans its folders (handlers subscribe to the event when they are created).
+        Program.ModelRefreshEvent += ScanFastFramesFolders;
+    }
+
+    /// <summary>Adds the engine's FastFrames download folder (<c>&lt;ModelRoot&gt;/FastFrames</c>) to SwarmUI's Stable-Diffusion
+    /// model scan, so <c>fastframes-s/...</c> and <c>fastframes-l/...</c> are listed and the model name <c>fastframes-s</c> resolves.
+    /// SwarmUI scans only its own folders (<c>Stable-Diffusion</c>, <c>diffusion_models</c>, ...) and the engine's catalog puts
+    /// FastFrames beside them. Runs at init, after SwarmUI builds its model lists and before the first scan, and before each
+    /// refresh. A Paths change in Server Configuration rebuilds the lists without a refresh event, so the folder is listed again
+    /// on the next model refresh.</summary>
+    private static void ScanFastFramesFolders()
+    {
+        try
+        {
+            if (!Program.T2IModelSets.TryGetValue("Stable-Diffusion", out T2IModelHandler handler))
+            {
+                return;
+            }
+            string[] roots = [.. Program.ServerSettings.Paths.ModelRoot.Split(';')
+                .Where(root => !string.IsNullOrWhiteSpace(root))
+                .Select(root => Utilities.CombinePathWithAbsolute(Environment.CurrentDirectory, root.Trim()))];
+            IReadOnlyList<string> add = Generation.FastFramesGenerator.FoldersToScan(roots, handler.FolderPaths, System.IO.Directory.Exists);
+            if (add.Count == 0)
+            {
+                return;
+            }
+            handler.FolderPaths = [.. handler.FolderPaths, .. add];
+            HartsyLogs.Info($"Listing FastFrames models from {string.Join(", ", add.Select(folder => $"'{folder}'"))}.");
+        }
+        catch (Exception ex)
+        {
+            HartsyLogs.Warning($"Could not add the FastFrames folder to the model list, so FastFrames is not listed: {ex.Message}");
+        }
     }
 
     /// <summary>Adds <c>tcd</c> to the Sampler dropdown. Comfy's stock list lacks it, but the engine's <c>SchedulerFactory</c>
@@ -230,6 +264,9 @@ public class HartsyInference : Extension
         StyleSheetFiles.Add("Assets/hartsy-backend-card.css");
 
         RegisterParameterRemaps();
+
+        // The model lists exist now and are scanned after OnInit, so the FastFrames folder is in the first scan.
+        ScanFastFramesFolders();
 
         // Comfy's Use IP-Adapter dropdown normally fills from a live ComfyUI backend. With only HartsyInference backends
         // running, list the ipadapter model folder instead, as the style-model dropdown does. Refresh keeps it current.
@@ -1145,6 +1182,7 @@ public class HartsyInference : Extension
     {
         HartsyLogs.Info("Shutting down.");
         T2IEngine.PreGenerateEvent -= ModelFitGate.Prepare;
+        Program.ModelRefreshEvent -= ScanFastFramesFolders;
         // Per-instance shutdown is handled by the BackendHandler.
     }
 }

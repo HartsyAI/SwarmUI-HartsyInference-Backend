@@ -302,7 +302,13 @@ public static class HartsyInferenceWebAPI
             error = new JObject { ["success"] = false, ["error"] = "Stable-Diffusion model set unavailable." };
             return false;
         }
+        // An exact name first, then the name SwarmUI's own Model param would pick for it (a short name such as 'fastframes-s'
+        // resolves to the shortest listed model containing it), so these routes answer for what a generation request would run.
         model = handler.GetModel(modelName);
+        if (model is null && T2IParamTypes.GetBestModelInList(modelName, handler.ListModelNamesFor(null)) is string best && best != "(None)")
+        {
+            model = handler.GetModel(best);
+        }
         if (model is null)
         {
             error = new JObject { ["success"] = false, ["error"] = $"Model '{modelName}' not found." };

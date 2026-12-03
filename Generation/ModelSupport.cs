@@ -125,7 +125,9 @@ public static class ModelSupport
     /// <summary>The compat class ID that routes <paramref name="model"/>. A LongCat avatar DiT shard routes to the LongCat family, a
     /// model whose own folder is a FastFrames folder to the FastFrames family, and a file in a MovieRoll layout to MovieRoll, whatever
     /// class core assigned: core may class the LongCat shards and the FastFrames L <c>dit.safetensors</c> as Wan, and classes the
-    /// MovieRoll DiT as Hunyuan Image. Every other model keeps its class.</summary>
+    /// MovieRoll DiT as Hunyuan Image. An Open Vision Banana file SwarmUI left without a class routes to its Klein base's compat
+    /// class (<see cref="OvbResolver.CompatOf"/>): SwarmUI caches a model's class with its metadata and keeps a null class from a
+    /// scan made before the OVB classes were registered until the file changes. Every other model keeps its class.</summary>
     public static string CompatIdOf(T2IModel model)
     {
         if (model?.RawFilePath is not null && LongCatAvatarResolver.IsAvatarDitFile(model.RawFilePath))
@@ -143,6 +145,11 @@ public static class ModelSupport
         if (model?.RawFilePath is not null && MovieRollResolver.IsMovieRollFile(model.RawFilePath))
         {
             return ModelClassRegistrations.MovieRollCompatClassId;
+        }
+        if (model?.ModelClass?.CompatClass is null && model?.RawFilePath is not null)
+        {
+            // Only unclassed models reach this, so no file is read for a model SwarmUI classed.
+            return OvbResolver.CompatOf(OvbSizeOf(model));
         }
         return model?.ModelClass?.CompatClass?.ID;
     }

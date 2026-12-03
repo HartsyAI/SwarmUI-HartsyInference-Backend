@@ -366,6 +366,48 @@ public sealed class OvbResolverTests
         Assert.Equal(size, OvbResolver.ModelSize(classId, compatId, path, Having()));
     }
 
+    // The 9B as the SwarmUI test box lists it: four diffusers shards straight in OVB-9B-zeroshot (no transformer folder), beside
+    // their index and config, without the release manifest. x_embedder.weight is in shard 1, as in the release's index.
+    private const string Box9B1 = "Models/Stable-Diffusion/OpenVisionBanana/OVB-9B-zeroshot/diffusion_pytorch_model-00001-of-00004.safetensors";
+    private const string Box9B3 = "Models/Stable-Diffusion/OpenVisionBanana/OVB-9B-zeroshot/diffusion_pytorch_model-00003-of-00004.safetensors";
+    private const string Box9BIndex = "{\"weight_map\": {\"x_embedder.weight\": \"diffusion_pytorch_model-00001-of-00004.safetensors\", "
+        + "\"single_transformer_blocks.23.attn.to_out.weight\": \"diffusion_pytorch_model-00003-of-00004.safetensors\"}}";
+
+    [Theory]
+    [InlineData(Box9B1)]
+    [InlineData(Box9B3)]
+    public void TheNineBShardsStraightInTheirNamedFolderAreNineB(string shard)
+    {
+        Func<string, string> read = Reading((Beside(shard, "diffusion_pytorch_model.safetensors.index.json"), Box9BIndex),
+            (Beside(shard, "config.json"), Config(32)));
+        // The header of shard 1 is the one the index names; shard 3's own header has no hidden-size tensor.
+        Func<string, string> headers = Headers((Box9B1, Header(4096)), (Box9B3, "{\"__metadata__\": {\"format\": \"pt\"}}"));
+
+        Assert.Equal(OvbResolver.Size.B9, OvbResolver.SizeOf(shard, Having(), read, headers));
+        // Unclassed (SwarmUI kept a null class from an earlier scan), it still routes to Klein 9B and runs as the 9B variant.
+        OvbResolver.Size size = OvbResolver.ModelSize(classId: null, compatId: null, shard, Having(), read, headers);
+        Assert.Equal(OvbResolver.Size.B9, size);
+        Assert.Equal(OvbResolver.Klein9BCompat, OvbResolver.CompatOf(size));
+        Assert.Equal(OvbResolver.Class9B, OvbResolver.ClassIdOf(size));
+    }
+
+    [Fact]
+    public void TheFourBShardsUnclassedRouteToKleinFourB()
+    {
+        Func<string, string> read = Reading((Beside(Catalog4B, "config.json"), Config(24)));
+
+        Assert.Equal(OvbResolver.Klein4BCompat, OvbResolver.CompatOf(OvbResolver.ModelSize(null, null, Catalog4B, Having(), read)));
+    }
+
+    [Theory]
+    // An unclassed file that is not OVB gets no compat class, so the backend refuses it as before.
+    [InlineData("models/Stable-Diffusion/flux-2-klein-base-9b.safetensors")]
+    [InlineData("models/FastFrames/fastframes-s/framewise-2step.pt")]
+    public void AnUnclassedFileThatIsNotOvbGetsNoCompatClass(string path)
+    {
+        Assert.Null(OvbResolver.CompatOf(OvbResolver.ModelSize(null, null, path, Having(), Reading(), Headers())));
+    }
+
     [Fact]
     public void OvbSharesItsKleinBaseCompatClassSoKleinLorasMatch()
     {

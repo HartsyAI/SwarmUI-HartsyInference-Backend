@@ -104,4 +104,57 @@ public sealed class FastFramesGeneratorTests : IDisposable
     {
         Assert.Throws<InvalidOperationException>(() => FastFramesGenerator.Resolve(""));
     }
+
+    [Fact]
+    public void TheCatalogFolderBesideStableDiffusionIsAddedToTheScan()
+    {
+        // The engine's catalog downloads to <ModelRoot>/FastFrames/fastframes-s, which SwarmUI's own scan does not reach.
+        string modelRoot = Path.Combine(root, "Models");
+        Folder("Models/FastFrames/fastframes-s", "framewise-2step.pt", "kv_refiner.safetensors", "pixel_decoder.safetensors");
+        string[] scanned = [Path.Combine(modelRoot, "Stable-Diffusion"), Path.Combine(modelRoot, "diffusion_models")];
+
+        Assert.Equal([Path.Combine(modelRoot, "FastFrames")], FastFramesGenerator.FoldersToScan([modelRoot], scanned, Directory.Exists));
+    }
+
+    [Fact]
+    public void AFolderAlreadyScannedIsNotAddedAgain()
+    {
+        string modelRoot = Path.Combine(root, "Models");
+        Folder("Models/FastFrames/fastframes-l", "dit.safetensors");
+        string family = Path.Combine(modelRoot, "FastFrames");
+        // SwarmUI builds its folder paths with forward slashes and may end one with a slash; the second call sees the first's result.
+        string[] scanned = [modelRoot.Replace('\\', '/') + "/Stable-Diffusion", family.Replace('\\', '/') + "/"];
+
+        Assert.Empty(FastFramesGenerator.FoldersToScan([modelRoot], scanned, Directory.Exists));
+    }
+
+    [Fact]
+    public void AFolderInsideAScannedFolderIsNotAddedAgain()
+    {
+        // A model root scanned as a whole (SDModelFolder set to '.') already lists FastFrames.
+        string modelRoot = Path.Combine(root, "Models");
+        Folder("Models/FastFrames/fastframes-s", "kv_refiner.safetensors");
+
+        Assert.Empty(FastFramesGenerator.FoldersToScan([modelRoot], [modelRoot], Directory.Exists));
+    }
+
+    [Fact]
+    public void ARootWithoutTheFolderAddsNothing()
+    {
+        string modelRoot = Path.Combine(root, "Models");
+        Folder("Models/Stable-Diffusion");
+
+        Assert.Empty(FastFramesGenerator.FoldersToScan([modelRoot, "", null], [Path.Combine(modelRoot, "Stable-Diffusion")], Directory.Exists));
+    }
+
+    [Fact]
+    public void EveryRootWithTheFolderIsAddedOnceInRootOrder()
+    {
+        string first = Path.Combine(root, "A"), second = Path.Combine(root, "B");
+        Folder("A/FastFrames/fastframes-s", "kv_refiner.safetensors");
+        Folder("B/FastFrames/fastframes-l", "dit.safetensors");
+
+        Assert.Equal([Path.Combine(first, "FastFrames"), Path.Combine(second, "FastFrames")],
+            FastFramesGenerator.FoldersToScan([first, second, first], [], Directory.Exists));
+    }
 }

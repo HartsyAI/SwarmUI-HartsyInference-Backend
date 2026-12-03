@@ -290,6 +290,13 @@ The F32 DiT file is 33.3 GB, about 16.6 GB as F16, and the pipeline keeps 6 GB f
 24 GB card does not hold it whole: it runs by CUDA block streaming and needs ample system RAM. A backend without weight
 streaming refuses it when the weights do not fit.
 
+FastFrames S and L (text-to-video only) are matched by folder: any file in a folder whose name contains `fastframes`
+runs the generator beside it (`framewise-2step.pt` for S, `dit.safetensors` for L). The engine's catalog folder
+`<ModelRoot>/FastFrames` is added to the model list by the backend (see the model folders guide). The engine's recipe sets
+everything: 832x480, 16 fps whatever Video FPS says, frames on the 4n+1 grid up to 81 (default 81; SwarmUI's
+**Text2Video Frames**), and a fixed sampler without guidance, so Steps and CFG are logged as ignored. Leave Width and Height
+unset or at 832x480; any other size is refused by the engine. It takes no init image, end frame, LoRA or negative prompt.
+
 A family that doesn't support a per-family flag reports `ImageFeatures.None` for it
 (`ModelSupport.SupportedFeatures`), and `IsValidForThisBackend`'s `ValidateImageFeatures`
 step refuses the request early rather than letting it fail mid-generation. The check is
