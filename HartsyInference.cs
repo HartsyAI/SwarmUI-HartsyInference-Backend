@@ -5,6 +5,8 @@ using SwarmUI.Core;
 using SwarmUI.Media;
 using SwarmUI.Text2Image;
 using SwarmUI.Utils;
+using SwarmUI.WebAPI;
+using Newtonsoft.Json.Linq;
 using HartsyInference.Engine;
 using HartsyInference.Engine.Registry;
 using Hartsy.Extensions.HartsyInferenceBackend.Backends;
@@ -153,36 +155,105 @@ public class HartsyInference : Extension
         // Subscribed here, before BuildModelLists creates the model handlers, so on every refresh this runs before the
         // Stable-Diffusion handler rescans its folders (handlers subscribe to the event when they are created).
         Program.ModelRefreshEvent += ScanFastFramesFolders;
+        // A Paths change in Server Configuration rebuilds the model lists and rescans them without the refresh event, then fires
+        // this one: add the folder to the new list and rescan it once more.
+        Program.ModelPathsChangedEvent += RescanFastFramesFoldersAfterPathsChange;
     }
+
+    /// <summary>The model roots as SwarmUI resolves them (<see cref="Generation.FastFramesFolders.ModelRoots"/>).</summary>
+    private static IReadOnlyList<string> SwarmModelRoots() =>
+        Generation.FastFramesFolders.ModelRoots(Program.ServerSettings.Paths.ModelRoot, Environment.CurrentDirectory);
 
     /// <summary>Adds the engine's FastFrames download folder (<c>&lt;ModelRoot&gt;/FastFrames</c>) to SwarmUI's Stable-Diffusion
     /// model scan, so <c>fastframes-s/...</c> and <c>fastframes-l/...</c> are listed and the model name <c>fastframes-s</c> resolves.
     /// SwarmUI scans only its own folders (<c>Stable-Diffusion</c>, <c>diffusion_models</c>, ...) and the engine's catalog puts
     /// FastFrames beside them. Runs at init, after SwarmUI builds its model lists and before the first scan, and before each
-    /// refresh. A Paths change in Server Configuration rebuilds the lists without a refresh event, so the folder is listed again
-    /// on the next model refresh.</summary>
-    private static void ScanFastFramesFolders()
+    /// refresh. Safe to run from several threads at once (<see cref="Generation.FastFramesFolders.AddTo"/>). Returns the handler
+    /// when it added a folder, else null.</summary>
+    private static T2IModelHandler ScanFastFramesFoldersInto()
     {
         try
         {
             if (!Program.T2IModelSets.TryGetValue("Stable-Diffusion", out T2IModelHandler handler))
             {
-                return;
+                return null;
             }
-            string[] roots = [.. Program.ServerSettings.Paths.ModelRoot.Split(';')
-                .Where(root => !string.IsNullOrWhiteSpace(root))
-                .Select(root => Utilities.CombinePathWithAbsolute(Environment.CurrentDirectory, root.Trim()))];
-            IReadOnlyList<string> add = Generation.FastFramesGenerator.FoldersToScan(roots, handler.FolderPaths, System.IO.Directory.Exists);
+            IReadOnlyList<string> add = Generation.FastFramesFolders.AddTo(() => handler.FolderPaths, paths => handler.FolderPaths = paths,
+                SwarmModelRoots(), System.IO.Directory.Exists, Generation.FastFramesFolders.HostIgnoresCase);
             if (add.Count == 0)
             {
-                return;
+                return null;
             }
-            handler.FolderPaths = [.. handler.FolderPaths, .. add];
             HartsyLogs.Info($"Listing FastFrames models from {string.Join(", ", add.Select(folder => $"'{folder}'"))}.");
+            return handler;
         }
         catch (Exception ex)
         {
             HartsyLogs.Warning($"Could not add the FastFrames folder to the model list, so FastFrames is not listed: {ex.Message}");
+            return null;
+        }
+    }
+
+    private static void ScanFastFramesFolders() => ScanFastFramesFoldersInto();
+
+    /// <summary>After a Paths change: the lists were rebuilt and scanned without the FastFrames folder, so add it and rescan that list.</summary>
+    private static void RescanFastFramesFoldersAfterPathsChange()
+    {
+        T2IModelHandler handler = ScanFastFramesFoldersInto();
+        if (handler is null)
+        {
+            return;
+        }
+        try
+        {
+            using FreneticUtilities.FreneticToolkit.ManyReadOneWriteLock.WriteClaim claim = Program.RefreshLock.LockWrite();
+            handler.Refresh();
+        }
+        catch (Exception ex)
+        {
+            HartsyLogs.Warning($"Could not rescan the model list after adding the FastFrames folder; refresh the model list to list FastFrames: {ex.Message}");
+        }
+    }
+
+    /// <summary>SwarmUI's Pickle2SafeTensor utility with the FastFrames folders left out
+    /// (<see cref="Generation.FastFramesFolders.ConvertibleFolders"/>). It replaces core's route of the same name, which converts
+    /// every <c>.pt</c> in every scanned folder and moves the original into <c>backups/</c>: run on the added FastFrames folder it
+    /// would move <c>framewise-2step.pt</c> away and leave an empty <c>framewise-2step.safetensors</c>. Same parameters, permission
+    /// and conversion script as core's.</summary>
+    public static async Task<JObject> Pickle2SafeTensor(
+        [API.APIParameter("What type of model to convert, eg `Stable-Diffusion`, `LoRA`, etc.")] string type,
+        [API.APIParameter("If true, convert to fp16 while processing. If false, use original model's weight type.")] bool fp16)
+    {
+        if (!Program.T2IModelSets.TryGetValue(type, out T2IModelHandler models))
+        {
+            return new JObject() { ["error"] = $"Invalid type '{type}'." };
+        }
+        foreach (string path in Generation.FastFramesFolders.ConvertibleFolders(models.FolderPaths, SwarmModelRoots(), Generation.FastFramesFolders.HostIgnoresCase))
+        {
+            System.Diagnostics.Process p = PythonLaunchHelper.LaunchGeneric("launchtools/pickle-to-safetensors.py", true, [path, fp16 ? "true" : "false"]);
+            await p.WaitForExitAsync(Program.GlobalProgramCancel);
+        }
+        return new JObject() { ["success"] = true };
+    }
+
+    /// <summary>Puts <see cref="Pickle2SafeTensor"/> in place of core's route. Core registers its routes after extensions' OnInit, so
+    /// this runs at pre-launch. Left as core's when the route is missing.</summary>
+    private static void GuardPickleConversion()
+    {
+        try
+        {
+            const string route = "pickle2safetensor";
+            if (!API.APIHandlers.TryGetValue(route, out APICall core))
+            {
+                HartsyLogs.Warning("SwarmUI has no Pickle2SafeTensor route to guard; FastFrames' framewise-2step.pt is not protected from it.");
+                return;
+            }
+            API.APIHandlers[route] = APICallReflectBuilder.BuildFor(null, typeof(Hartsy.Extensions.HartsyInferenceBackend.HartsyInference).GetMethod(nameof(Pickle2SafeTensor)),
+                core.IsUserUpdate, core.Permission);
+        }
+        catch (Exception ex)
+        {
+            HartsyLogs.Warning($"Could not guard SwarmUI's Pickle2SafeTensor route; do not run it with FastFrames listed: {ex.Message}");
         }
     }
 
@@ -1175,7 +1246,8 @@ public class HartsyInference : Extension
 
     public override void OnPreLaunch()
     {
-        // Backend instances are created on demand by Swarm, so nothing to wire here.
+        // Backend instances are created on demand by Swarm. Core's API routes exist now, so its pickle converter can be guarded.
+        GuardPickleConversion();
     }
 
     public override void OnShutdown()
@@ -1183,6 +1255,7 @@ public class HartsyInference : Extension
         HartsyLogs.Info("Shutting down.");
         T2IEngine.PreGenerateEvent -= ModelFitGate.Prepare;
         Program.ModelRefreshEvent -= ScanFastFramesFolders;
+        Program.ModelPathsChangedEvent -= RescanFastFramesFoldersAfterPathsChange;
         // Per-instance shutdown is handled by the BackendHandler.
     }
 }

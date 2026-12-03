@@ -159,10 +159,12 @@ engine's own output for `wan-21-14b` (its default `base` variant), wrapped in th
 Answers "will HartsyInference run this model, and how?" for a model already
 known to Swarm's `Stable-Diffusion` model set, without loading it.
 
-This route, `HartsyInferenceGetModelFeatures` and `HartsyInferenceGetModelDefaults` take the exact listed name, or a
-short name that SwarmUI's Model param would resolve (`T2IParamTypes.GetBestModelInList`, the shortest listed name that
-contains it): `fastframes-s` answers for `fastframes-s/kv_refiner.safetensors`, the file a generation request with that
-name runs.
+This route, `HartsyInferenceGetModelFeatures`, `HartsyInferenceGetModelDefaults` and `HartsyInferenceGetImageInputs` take
+the exact listed name. Besides that, only the FastFrames catalog ids `fastframes-s` and `fastframes-l` resolve
+(`FastFramesFolders.ResolveShortName`): to a file directly in a folder of exactly that name, among the models the calling
+user may use, the generator when it is listed (else the first name in ordinal order). Nothing is matched by substring. An
+id that two listed folders share, or that no listed folder has, answers `success: false` with the reason. Every file of a
+FastFrames folder runs the same generator, so the answer is the one a generation request with that id gets.
 
 | | |
 |---|---|

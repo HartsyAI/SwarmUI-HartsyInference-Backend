@@ -17,6 +17,8 @@
     <ItemGroup>
         <!-- Only files with no SwarmUI dependency are compiled here, so the tests need no SwarmUI build. -->
         <Compile Include="..\..\Generation\FastFramesGenerator.cs" Link="FastFramesGenerator.cs" />
+        <Compile Include="..\..\Generation\FastFramesFolders.cs" Link="FastFramesFolders.cs" />
+        <Compile Include="..\..\Generation\CompatRouting.cs" Link="CompatRouting.cs" />
         <Compile Include="..\..\Generation\LongCatAvatarResolver.cs" Link="LongCatAvatarResolver.cs" />
         <Compile Include="..\..\Generation\LongCatVideoResolver.cs" Link="LongCatVideoResolver.cs" />
         <Compile Include="..\..\Generation\MovieRollResolver.cs" Link="MovieRollResolver.cs" />

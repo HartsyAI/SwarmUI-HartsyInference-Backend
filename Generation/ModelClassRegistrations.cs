@@ -26,7 +26,7 @@ public static class ModelClassRegistrations
     /// <summary>Base LongCat-Video (text and image to video) compat class. Matched by path, see <see cref="LongCatVideoResolver"/>.</summary>
     public const string LongCatVideoCompatClassId = LongCatVideoResolver.CompatClassId;
     /// <summary>FastFrames (Apple, frame-wise causal Wan) text-to-video compat class ID.</summary>
-    public const string FastFramesVideoCompatClassId = "fastframes-video";
+    public const string FastFramesVideoCompatClassId = FastFramesGenerator.CompatClassId;
 
     /// <summary>MovieRoll (distilled text to video) compat and model class ID. Matched by path, see <see cref="MovieRollResolver"/>.</summary>
     public const string MovieRollCompatClassId = MovieRollResolver.CompatClassId;

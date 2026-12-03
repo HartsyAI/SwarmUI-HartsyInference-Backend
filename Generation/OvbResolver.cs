@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
@@ -117,6 +118,48 @@ public static class OvbResolver
         Size.B9 => Class9B,
         _ => null,
     };
+
+    /// <summary>The OVB build of a file SwarmUI left without a compat class, or <see cref="Size.None"/>. Stricter than
+    /// <see cref="SizeOf"/>: the weights' Klein base must be known, from a readable safetensors header or the <c>config.json</c>
+    /// beside the file, and match. A name alone does not route a file nobody could read (a truncated <c>ovb-9b.safetensors</c>
+    /// would otherwise run as Klein 9B and fail inside the engine).</summary>
+    public static Size UnclassedSize(string path, Func<string, bool> fileExists, Func<string, string> readFile, Func<string, string> readHeader)
+    {
+        Size size = SizeOf(path, fileExists, readFile, readHeader);
+        if (size == Size.None)
+        {
+            return Size.None;
+        }
+        Size? weights = WeightsSize(path, readFile, readHeader) ?? ConfigSize(path, readFile);
+        return weights == size ? size : Size.None;
+    }
+
+    /// <summary><see cref="UnclassedSize"/> answers by file path and stamp, so the per-request checks (memory routing, every spec
+    /// build) do not re-read the manifest, index, config and header each time.</summary>
+    private static readonly ConcurrentDictionary<string, (string Stamp, Size Size)> UnclassedSizes = new(StringComparer.Ordinal);
+
+    /// <summary>The cached answer for <paramref name="path"/> while <paramref name="stamp"/> (the file's and its folder's length and
+    /// times) is unchanged, else <paramref name="compute"/>'s, which is then cached. A null stamp (the file is gone) is not cached.</summary>
+    public static Size CachedUnclassedSize(string path, Func<string, string> stamp, Func<Size> compute)
+    {
+        ArgumentNullException.ThrowIfNull(stamp);
+        ArgumentNullException.ThrowIfNull(compute);
+        if (string.IsNullOrEmpty(path))
+        {
+            return Size.None;
+        }
+        string now = stamp(path);
+        if (now is not null && UnclassedSizes.TryGetValue(path, out (string Stamp, Size Size) cached) && cached.Stamp == now)
+        {
+            return cached.Size;
+        }
+        Size size = compute();
+        if (now is not null)
+        {
+            UnclassedSizes[path] = (now, size);
+        }
+        return size;
+    }
 
     /// <summary>The Klein compat class an OVB build shares, or null for <see cref="Size.None"/>. The backend routes an OVB model
     /// that SwarmUI left without a class (its metadata cache keeps the class from the scan before the OVB classes existed, until

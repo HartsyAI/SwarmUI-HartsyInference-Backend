@@ -384,28 +384,95 @@ public sealed class OvbResolverTests
         Func<string, string> headers = Headers((Box9B1, Header(4096)), (Box9B3, "{\"__metadata__\": {\"format\": \"pt\"}}"));
 
         Assert.Equal(OvbResolver.Size.B9, OvbResolver.SizeOf(shard, Having(), read, headers));
-        // Unclassed (SwarmUI kept a null class from an earlier scan), it still routes to Klein 9B and runs as the 9B variant.
-        OvbResolver.Size size = OvbResolver.ModelSize(classId: null, compatId: null, shard, Having(), read, headers);
+        // Unclassed (SwarmUI kept a null class from an earlier scan), it routes to Klein 9B and runs as the 9B variant.
+        OvbResolver.Size size = OvbResolver.UnclassedSize(shard, Having(), read, headers);
         Assert.Equal(OvbResolver.Size.B9, size);
-        Assert.Equal(OvbResolver.Klein9BCompat, OvbResolver.CompatOf(size));
+        Assert.Equal(OvbResolver.Klein9BCompat, CompatRouting.CompatIdOf(shard, compatId: null, () => size));
         Assert.Equal(OvbResolver.Class9B, OvbResolver.ClassIdOf(size));
     }
 
     [Fact]
-    public void TheFourBShardsUnclassedRouteToKleinFourB()
+    public void AnUnclassedOvbFileRoutesToItsKleinCompatClass()
     {
-        Func<string, string> read = Reading((Beside(Catalog4B, "config.json"), Config(24)));
+        // ModelSupport.CompatIdOf is this call with the model's file and compat class. Without the null-class branch these are null,
+        // and the backend refuses with "Model has no architecture compat class set".
+        Func<string, string> read4 = Reading((Beside(Catalog4B, "config.json"), Config(24)));
+        Assert.Equal(OvbResolver.Klein4BCompat,
+            CompatRouting.CompatIdOf(Catalog4B, compatId: null, () => OvbResolver.UnclassedSize(Catalog4B, Having(), read4, null)));
+        Func<string, string> read9 = Reading((Beside(Box9B1, "diffusion_pytorch_model.safetensors.index.json"), Box9BIndex));
+        Assert.Equal(OvbResolver.Klein9BCompat,
+            CompatRouting.CompatIdOf(Box9B1, compatId: null, () => OvbResolver.UnclassedSize(Box9B1, Having(), read9, Headers((Box9B1, Header(4096))))));
+    }
 
-        Assert.Equal(OvbResolver.Klein4BCompat, OvbResolver.CompatOf(OvbResolver.ModelSize(null, null, Catalog4B, Having(), read)));
+    [Fact]
+    public void AClassedModelKeepsItsClassAndIsNotSized()
+    {
+        // No file is read for a model SwarmUI classed: the size callback must not run.
+        Assert.Equal("flux-2-dev", CompatRouting.CompatIdOf(Box9B1, "flux-2-dev", () => throw new InvalidOperationException("read")));
+        Assert.Equal(OvbResolver.Klein9BCompat, CompatRouting.CompatIdOf(Box9B1, OvbResolver.Klein9BCompat, () => throw new InvalidOperationException("read")));
+    }
+
+    [Fact]
+    public void PathRoutedFamiliesStillWinOverAnUnclassedOvbSize()
+    {
+        Assert.Equal(FastFramesGenerator.CompatClassId,
+            CompatRouting.CompatIdOf("Models/FastFrames/fastframes-l/dit.safetensors", "wan-21-14b", () => OvbResolver.Size.B9));
+        Assert.Equal(FastFramesGenerator.CompatClassId,
+            CompatRouting.CompatIdOf("Models/FastFrames/fastframes-s/framewise-2step.pt", compatId: null, () => OvbResolver.Size.None));
     }
 
     [Theory]
-    // An unclassed file that is not OVB gets no compat class, so the backend refuses it as before.
-    [InlineData("models/Stable-Diffusion/flux-2-klein-base-9b.safetensors")]
-    [InlineData("models/FastFrames/fastframes-s/framewise-2step.pt")]
-    public void AnUnclassedFileThatIsNotOvbGetsNoCompatClass(string path)
+    // An unclassed Klein file with no OVB signature gets no compat class, so the backend refuses it as before.
+    [InlineData("models/Stable-Diffusion/flux-2-klein-base-9b.safetensors", 4096)]
+    // A shard set with no OVB signature, whatever its weights.
+    [InlineData("models/Stable-Diffusion/klein-9b/diffusion_pytorch_model-00001-of-00004.safetensors", 4096)]
+    public void AnUnclassedFileThatIsNotOvbGetsNoCompatClass(string path, long hidden)
     {
-        Assert.Null(OvbResolver.CompatOf(OvbResolver.ModelSize(null, null, path, Having(), Reading(), Headers())));
+        OvbResolver.Size size = OvbResolver.UnclassedSize(path, Having(), Reading(), Headers((path, Header(hidden))));
+
+        Assert.Equal(OvbResolver.Size.None, size);
+        Assert.Null(CompatRouting.CompatIdOf(path, compatId: null, () => size));
+    }
+
+    [Fact]
+    public void AnUnreadableFileNamedOvbIsNotRoutedByItsNameAlone()
+    {
+        // A truncated ovb-9b.safetensors: no header, no config. The name says OVB 9B, but nothing says the weights are Klein 9B.
+        const string path = "models/Stable-Diffusion/ovb-9b.safetensors";
+        Assert.Equal(OvbResolver.Size.B9, OvbResolver.SizeOf(path, Having(), Reading(), Headers()));
+
+        Assert.Equal(OvbResolver.Size.None, OvbResolver.UnclassedSize(path, Having(), Reading(), Headers()));
+        Assert.Null(CompatRouting.CompatIdOf(path, null, () => OvbResolver.UnclassedSize(path, Having(), Reading(), Headers())));
+        // Readable weights of the named base do route it.
+        Assert.Equal(OvbResolver.Size.B9, OvbResolver.UnclassedSize(path, Having(), Reading(), Headers((path, Header(4096)))));
+        // A config beside it stands in for the header, as for the engine.
+        Assert.Equal(OvbResolver.Size.B9, OvbResolver.UnclassedSize(path, Having(), Reading((Beside(path, "config.json"), Config(32))), Headers()));
+    }
+
+    [Fact]
+    public void TheUnclassedSizeIsCachedUntilTheFileChanges()
+    {
+        string path = "models/cache-test-" + Guid.NewGuid().ToString("N") + ".safetensors";
+        string stamp = "1|1|1";
+        int computed = 0;
+        OvbResolver.Size Compute()
+        {
+            computed++;
+            return OvbResolver.Size.B9;
+        }
+
+        OvbResolver.CachedUnclassedSize(path, _ => stamp, Compute);
+        OvbResolver.CachedUnclassedSize(path, _ => stamp, Compute);
+        Assert.Equal(1, computed);
+
+        stamp = "2|1|1";
+        Assert.Equal(OvbResolver.Size.B9, OvbResolver.CachedUnclassedSize(path, _ => stamp, Compute));
+        Assert.Equal(2, computed);
+
+        // A file that is gone is not cached.
+        OvbResolver.CachedUnclassedSize(path, _ => null, Compute);
+        OvbResolver.CachedUnclassedSize(path, _ => null, Compute);
+        Assert.Equal(4, computed);
     }
 
     [Fact]
