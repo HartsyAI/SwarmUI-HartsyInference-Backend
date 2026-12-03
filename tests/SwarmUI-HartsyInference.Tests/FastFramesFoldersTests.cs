@@ -1,0 +1,226 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using System.Threading.Tasks;
+using Hartsy.Extensions.HartsyInferenceBackend.Generation;
+using Xunit;
+
+namespace SwarmUI_HartsyInference.Tests;
+
+/// <summary>Where the backend makes SwarmUI look for FastFrames, and what a FastFrames short name resolves to.</summary>
+public sealed class FastFramesFoldersTests : IDisposable
+{
+    private readonly string root = Path.Combine(Path.GetTempPath(), "ff-folders-" + Guid.NewGuid().ToString("N"));
+
+    public void Dispose()
+    {
+        if (Directory.Exists(root))
+        {
+            Directory.Delete(root, recursive: true);
+        }
+    }
+
+    private string Folder(string name, params string[] files)
+    {
+        string dir = Path.Combine(root, name);
+        Directory.CreateDirectory(dir);
+        foreach (string file in files)
+        {
+            File.WriteAllText(Path.Combine(dir, file), "stub");
+        }
+        return dir;
+    }
+
+    private string ModelRoot => Path.Combine(root, "Models");
+
+    private string Family => Path.Combine(ModelRoot, "FastFrames");
+
+    [Fact]
+    public void TheCatalogFolderBesideStableDiffusionIsAddedToTheScan()
+    {
+        // The engine's catalog downloads to <ModelRoot>/FastFrames/fastframes-s, which SwarmUI's own scan does not reach.
+        Folder("Models/FastFrames/fastframes-s", "framewise-2step.pt", "kv_refiner.safetensors", "pixel_decoder.safetensors");
+        string[] scanned = [Path.Combine(ModelRoot, "Stable-Diffusion"), Path.Combine(ModelRoot, "diffusion_models")];
+
+        Assert.Equal([Family], FastFramesFolders.FoldersToScan([ModelRoot], scanned, Directory.Exists, ignoreCase: true));
+    }
+
+    [Fact]
+    public void AFolderAlreadyScannedIsNotAddedAgain()
+    {
+        Folder("Models/FastFrames/fastframes-l", "dit.safetensors");
+        // SwarmUI builds its folder paths with forward slashes and may end one with a slash; the second call sees the first's result.
+        string[] scanned = [ModelRoot.Replace('\\', '/') + "/Stable-Diffusion", Family.Replace('\\', '/') + "/"];
+
+        Assert.Empty(FastFramesFolders.FoldersToScan([ModelRoot], scanned, Directory.Exists, ignoreCase: true));
+    }
+
+    [Fact]
+    public void AFolderInsideAScannedFolderIsNotAddedAgain()
+    {
+        // A model root scanned as a whole (SDModelFolder set to '.') already lists FastFrames.
+        Folder("Models/FastFrames/fastframes-s", "kv_refiner.safetensors");
+
+        Assert.Empty(FastFramesFolders.FoldersToScan([ModelRoot], [ModelRoot], Directory.Exists, ignoreCase: true));
+    }
+
+    [Fact]
+    public void AFolderHoldingAScannedFolderIsNotAddedSoNoFileIsListedTwice()
+    {
+        // SDModelFolder pointing into FastFrames/fastframes-s already lists its files as 'kv_refiner.safetensors'; adding FastFrames
+        // would list the same file again as 'fastframes-s/kv_refiner.safetensors'.
+        string s = Folder("Models/FastFrames/fastframes-s", "kv_refiner.safetensors");
+
+        Assert.Empty(FastFramesFolders.FoldersToScan([ModelRoot], [Path.Combine(ModelRoot, "Stable-Diffusion"), s], Directory.Exists, ignoreCase: true));
+    }
+
+    [Fact]
+    public void FolderNamesCompareByCaseOnlyWhereTheHostDoes()
+    {
+        Folder("Models/FastFrames/fastframes-s", "kv_refiner.safetensors");
+        string[] scanned = [Family.ToUpperInvariant()];
+
+        Assert.Empty(FastFramesFolders.FoldersToScan([ModelRoot], scanned, _ => true, ignoreCase: true));
+        // On a case-sensitive file system an upper-case spelling is another folder.
+        Assert.Equal([Family], FastFramesFolders.FoldersToScan([ModelRoot], scanned, _ => true, ignoreCase: false));
+    }
+
+    [Fact]
+    public void ARootWithoutTheFolderAddsNothing()
+    {
+        Folder("Models/Stable-Diffusion");
+
+        Assert.Empty(FastFramesFolders.FoldersToScan([ModelRoot, "", null], [Path.Combine(ModelRoot, "Stable-Diffusion")], Directory.Exists, ignoreCase: true));
+    }
+
+    [Fact]
+    public void EveryRootWithTheFolderIsAddedOnceInRootOrder()
+    {
+        string first = Path.Combine(root, "A"), second = Path.Combine(root, "B");
+        Folder("A/FastFrames/fastframes-s", "kv_refiner.safetensors");
+        Folder("B/FastFrames/fastframes-l", "dit.safetensors");
+
+        Assert.Equal([Path.Combine(first, "FastFrames"), Path.Combine(second, "FastFrames")],
+            FastFramesFolders.FoldersToScan([first, second, first], [], Directory.Exists, ignoreCase: true));
+    }
+
+    [Theory]
+    [InlineData("")]
+    [InlineData(" ; ")]
+    [InlineData(null)]
+    public void AnEmptyModelRootSettingIsSwarmUIsModelsFolder(string setting)
+    {
+        Assert.Equal([Path.GetFullPath(Path.Combine(root, "Models"))], FastFramesFolders.ModelRoots(setting, root));
+    }
+
+    [Fact]
+    public void ModelRootsAreRelativeToTheCurrentFolderUnlessAbsolute()
+    {
+        string absolute = Path.Combine(root, "Elsewhere");
+
+        Assert.Equal([Path.GetFullPath(Path.Combine(root, "Models")), absolute], FastFramesFolders.ModelRoots($"Models; {absolute} ;", root));
+    }
+
+    [Fact]
+    public void OverlappingAddsLeaveTheFolderInTheListOnce()
+    {
+        // SwarmUI's refresh event is fired from background threads too; each call decides from the list as it is under the lock.
+        Folder("Models/FastFrames/fastframes-s", "kv_refiner.safetensors");
+        string[] paths = [Path.Combine(ModelRoot, "Stable-Diffusion")];
+
+        Parallel.For(0, 64, _ => FastFramesFolders.AddTo(() => paths, p => paths = p, [ModelRoot], Directory.Exists, ignoreCase: true));
+
+        Assert.Equal([Path.Combine(ModelRoot, "Stable-Diffusion"), Family], paths);
+        Assert.Empty(FastFramesFolders.AddTo(() => paths, p => paths = p, [ModelRoot], Directory.Exists, ignoreCase: true));
+    }
+
+    [Fact]
+    public void ThePickleConverterSkipsTheFastFramesFolders()
+    {
+        // Its script would move framewise-2step.pt into backups/ and leave an empty framewise-2step.safetensors.
+        string sd = Path.Combine(ModelRoot, "Stable-Diffusion");
+
+        Assert.Equal([sd], FastFramesFolders.ConvertibleFolders([sd, Family.Replace('\\', '/') + "/"], [ModelRoot], ignoreCase: true));
+    }
+
+    private static readonly string[] Listed =
+    [
+        "(None)",
+        "fastframes-s/framewise-2step.pt",
+        "fastframes-s/kv_refiner.safetensors",
+        "fastframes-s/pixel_decoder.safetensors",
+        "fastframes-l/pixel_decoder.safetensors",
+        "fastframes-l/kv_refiner.safetensors",
+        "fastframes-l/dit.safetensors",
+        "Wan/fastframes-s-notes/model.safetensors",
+        "one.safetensors",
+    ];
+
+    [Theory]
+    [InlineData("fastframes-s", "fastframes-s/framewise-2step.pt")]
+    [InlineData("FastFrames-L", "fastframes-l/dit.safetensors")]
+    public void AShortIdResolvesToTheGeneratorInItsFolder(string name, string model)
+    {
+        FastFramesFolders.ShortName result = FastFramesFolders.ResolveShortName(name, Listed, ignoreCase: true);
+
+        Assert.Equal(model, result.Model);
+        Assert.Null(result.Error);
+    }
+
+    [Fact]
+    public void WithoutTheGeneratorListedTheFirstFileInOrdinalOrderIsPicked()
+    {
+        // The answer never depends on the order SwarmUI's set yields names in.
+        string[] listed = ["fastframes-s/pixel_decoder.safetensors", "fastframes-s/kv_refiner.safetensors"];
+
+        Assert.Equal("fastframes-s/kv_refiner.safetensors", FastFramesFolders.ResolveShortName("fastframes-s", listed, true).Model);
+        Assert.Equal("fastframes-s/kv_refiner.safetensors", FastFramesFolders.ResolveShortName("fastframes-s", listed.Reverse(), true).Model);
+    }
+
+    [Theory]
+    // Only the two catalog ids resolve; nothing is matched by substring.
+    [InlineData("fastframes")]
+    [InlineData("one")]
+    [InlineData("kv_refiner")]
+    [InlineData("fastframes-s/kv")]
+    [InlineData("")]
+    [InlineData(null)]
+    public void AnythingElseIsNotAShortName(string name)
+    {
+        FastFramesFolders.ShortName result = FastFramesFolders.ResolveShortName(name, Listed, ignoreCase: true);
+
+        Assert.Null(result.Model);
+        Assert.Null(result.Error);
+    }
+
+    [Fact]
+    public void TwoFoldersOfTheSameNameRefuseByName()
+    {
+        string[] listed = ["fastframes-s/kv_refiner.safetensors", "FastFrames/fastframes-s/kv_refiner.safetensors"];
+
+        FastFramesFolders.ShortName result = FastFramesFolders.ResolveShortName("fastframes-s", listed, ignoreCase: true);
+
+        Assert.Null(result.Model);
+        Assert.Contains("'FastFrames/fastframes-s'", result.Error);
+        Assert.Contains("'fastframes-s'", result.Error);
+    }
+
+    [Fact]
+    public void ACopyInsideStableDiffusionResolvesByItsFolder()
+    {
+        string[] listed = ["FastFrames/fastframes-l/kv_refiner.safetensors", "FastFrames/fastframes-l/dit.safetensors"];
+
+        Assert.Equal("FastFrames/fastframes-l/dit.safetensors", FastFramesFolders.ResolveShortName("fastframes-l", listed, true).Model);
+    }
+
+    [Fact]
+    public void AnIdWithNoListedFolderSaysWhereToPutIt()
+    {
+        // Also what a user who may not use the FastFrames models gets: the list is the user's own.
+        FastFramesFolders.ShortName result = FastFramesFolders.ResolveShortName("fastframes-l", ["one.safetensors"], ignoreCase: true);
+
+        Assert.Null(result.Model);
+        Assert.Contains("FastFrames/fastframes-l", result.Error);
+    }
+}

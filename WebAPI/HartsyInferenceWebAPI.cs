@@ -126,7 +126,7 @@ public static class HartsyInferenceWebAPI
         JObject inputs;
         if (!string.IsNullOrWhiteSpace(model_name))
         {
-            if (!TryFindModel(model_name, out T2IModel model, out JObject error))
+            if (!TryFindModel(session, model_name, out T2IModel model, out JObject error))
             {
                 return error;
             }
@@ -230,7 +230,7 @@ public static class HartsyInferenceWebAPI
     public static async Task<JObject> HartsyInferenceGetModelFeatures(Session session, string model_name)
     {
         await Task.CompletedTask;
-        if (!TryFindModel(model_name, out T2IModel model, out JObject error))
+        if (!TryFindModel(session, model_name, out T2IModel model, out JObject error))
         {
             return error;
         }
@@ -262,7 +262,7 @@ public static class HartsyInferenceWebAPI
     public static async Task<JObject> HartsyInferenceGetModelDefaults(Session session, string model_name)
     {
         await Task.CompletedTask;
-        if (!TryFindModel(model_name, out T2IModel model, out JObject error))
+        if (!TryFindModel(session, model_name, out T2IModel model, out JObject error))
         {
             return error;
         }
@@ -288,7 +288,7 @@ public static class HartsyInferenceWebAPI
     }
 
     /// <summary>Looks up a Stable-Diffusion model by name, or builds the API error that says why it can't.</summary>
-    private static bool TryFindModel(string modelName, out T2IModel model, out JObject error)
+    private static bool TryFindModel(Session session, string modelName, out T2IModel model, out JObject error)
     {
         model = null;
         error = null;
@@ -305,6 +305,19 @@ public static class HartsyInferenceWebAPI
         model = handler.GetModel(modelName);
         if (model is null)
         {
+            // Besides an exact name, only the FastFrames catalog ids resolve: to a file directly in a folder of that name, among the
+            // models this user may use. No substring match, and two such folders refuse rather than guess.
+            FastFramesFolders.ShortName shortName = FastFramesFolders.ResolveShortName(modelName, handler.ListModelNamesFor(session),
+                FastFramesFolders.HostIgnoresCase);
+            if (shortName.Error is not null)
+            {
+                error = new JObject { ["success"] = false, ["error"] = shortName.Error };
+                return false;
+            }
+            model = shortName.Model is null ? null : handler.GetModel(shortName.Model);
+        }
+        if (model is null)
+        {
             error = new JObject { ["success"] = false, ["error"] = $"Model '{modelName}' not found." };
             return false;
         }
@@ -317,7 +330,7 @@ public static class HartsyInferenceWebAPI
     public static async Task<JObject> HartsyInferenceProbeModel(Session session, string model_name)
     {
         await Task.CompletedTask;
-        if (!TryFindModel(model_name, out T2IModel model, out JObject error))
+        if (!TryFindModel(session, model_name, out T2IModel model, out JObject error))
         {
             return error;
         }

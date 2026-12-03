@@ -122,36 +122,45 @@ public static class ModelSupport
         return _families.TryGetValue(compatClass, out Family family) ? family : null;
     }
 
-    /// <summary>The compat class ID that routes <paramref name="model"/>. A LongCat avatar DiT shard routes to the LongCat family, a
-    /// model whose own folder is a FastFrames folder to the FastFrames family, and a file in a MovieRoll layout to MovieRoll, whatever
-    /// class core assigned: core may class the LongCat shards and the FastFrames L <c>dit.safetensors</c> as Wan, and classes the
-    /// MovieRoll DiT as Hunyuan Image. Every other model keeps its class.</summary>
-    public static string CompatIdOf(T2IModel model)
-    {
-        if (model?.RawFilePath is not null && LongCatAvatarResolver.IsAvatarDitFile(model.RawFilePath))
-        {
-            return ModelClassRegistrations.LongCatAvatarCompatClassId;
-        }
-        if (model?.RawFilePath is not null && LongCatVideoResolver.IsDitFile(model.RawFilePath))
-        {
-            return ModelClassRegistrations.LongCatVideoCompatClassId;
-        }
-        if (model?.RawFilePath is not null && FastFramesGenerator.IsFastFramesFile(model.RawFilePath))
-        {
-            return ModelClassRegistrations.FastFramesVideoCompatClassId;
-        }
-        if (model?.RawFilePath is not null && MovieRollResolver.IsMovieRollFile(model.RawFilePath))
-        {
-            return ModelClassRegistrations.MovieRollCompatClassId;
-        }
-        return model?.ModelClass?.CompatClass?.ID;
-    }
+    /// <summary>The compat class ID that routes <paramref name="model"/>: <see cref="CompatRouting.CompatIdOf"/> over its file and
+    /// compat class, with <see cref="OvbSizeOf"/> for a model that has no compat class.</summary>
+    public static string CompatIdOf(T2IModel model) =>
+        CompatRouting.CompatIdOf(model?.RawFilePath, model?.ModelClass?.CompatClass?.ID, () => OvbSizeOf(model));
 
     /// <summary>Which Open Vision Banana build <paramref name="model"/> is, or <see cref="OvbResolver.Size.None"/>: see
-    /// <see cref="OvbResolver.ModelSize"/>, the one rule the backend, the variant hint and the gen page's task params share.</summary>
-    public static OvbResolver.Size OvbSizeOf(T2IModel model) =>
-        OvbResolver.ModelSize(model?.ModelClass?.ID, model?.ModelClass?.CompatClass?.ID, model?.RawFilePath, File.Exists,
-        ModelClassRegistrations.ReadSmallFile, ModelClassRegistrations.ReadSafetensorsHeader);
+    /// <see cref="OvbResolver.ModelSize"/>, the one rule the backend, the variant hint and the gen page's task params share. A model
+    /// SwarmUI left without a compat class is sized by <see cref="OvbResolver.UnclassedSize"/> (the weights must be readable), cached
+    /// per file, so routing, the variant hint and the task params agree on it and repeated checks read no file.</summary>
+    public static OvbResolver.Size OvbSizeOf(T2IModel model)
+    {
+        string path = model?.RawFilePath;
+        if (model?.ModelClass?.CompatClass is null && path is not null)
+        {
+            return OvbResolver.CachedUnclassedSize(path, FileStamp, () => OvbResolver.UnclassedSize(path, File.Exists,
+                ModelClassRegistrations.ReadSmallFile, ModelClassRegistrations.ReadSafetensorsHeader));
+        }
+        return OvbResolver.ModelSize(model?.ModelClass?.ID, model?.ModelClass?.CompatClass?.ID, path, File.Exists,
+            ModelClassRegistrations.ReadSmallFile, ModelClassRegistrations.ReadSafetensorsHeader);
+    }
+
+    /// <summary>A file's length and write time with its folder's write time (a file added or removed beside it), or null when the
+    /// file is gone. The key <see cref="OvbResolver.CachedUnclassedSize"/> re-reads on.</summary>
+    private static string FileStamp(string path)
+    {
+        try
+        {
+            FileInfo file = new(path);
+            if (!file.Exists)
+            {
+                return null;
+            }
+            return $"{file.Length}|{file.LastWriteTimeUtc.Ticks}|{Directory.GetLastWriteTimeUtc(file.DirectoryName ?? "").Ticks}";
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException)
+        {
+            return null;
+        }
+    }
 
     /// <summary>True when <paramref name="model"/> is Open Vision Banana (<see cref="OvbSizeOf"/>).</summary>
     public static bool IsOvb(T2IModel model) => OvbSizeOf(model) != OvbResolver.Size.None;

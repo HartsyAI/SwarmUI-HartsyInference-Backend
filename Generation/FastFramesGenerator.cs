@@ -16,6 +16,10 @@ public static class FastFramesGenerator
     /// <summary>The L generator, a safetensors file.</summary>
     public const string LGenerator = "dit.safetensors";
 
+    /// <summary>The compat and model class id of FastFrames (<c>ModelClassRegistrations</c> registers it). Here so the routing in
+    /// <see cref="CompatRouting"/> needs no SwarmUI type.</summary>
+    public const string CompatClassId = "fastframes-video";
+
     /// <summary>True when the file sits in a folder whose own name contains "fastframes" (FastFrames/fastframes-s, fastframes-l). Only the
     /// file's own folder counts, not an ancestor.</summary>
     public static bool IsFastFramesFile(string path)
