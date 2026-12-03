@@ -963,7 +963,9 @@ public class HartsyInferenceBackend : AbstractT2IBackend
         // RMBG-1.4 matte over the ORIGINAL colours (its gray composite is for the image→3D preprocessors, not here).
         if (input.Get(T2IParamTypes.RemoveBackground, false))
         {
-            byte[] alpha = await RemoveBackground(rgb, width, height, cancel);
+            string matter = RemoveBackgroundMatters.IdFor(input.TryGet(HartsyInference.RemoveBackgroundModelParam, out string pickedMatter) ? pickedMatter : null);
+            input.ExtraMeta["hartsy_remove_background_model"] = matter;
+            byte[] alpha = await RemoveBackground(rgb, width, height, matter, cancel);
             return RgbToImage.FromHwcRgba(rgb, alpha, width, height);
         }
         return RgbToImage.FromHwcRgb(rgb, width, height);
@@ -1229,11 +1231,17 @@ public class HartsyInferenceBackend : AbstractT2IBackend
         return factor <= 2.0 + 1e-6 ? "real-esrgan-x2plus" : "real-esrgan-x4plus";
     }
 
-    /// <summary>RMBG-1.4 matte for the finished still. Only the alpha plane of the engine's result is used.</summary>
-    /// <remarks>Needs engine 2.0.0-alpha.56 or newer.</remarks>
-    private async Task<byte[]> RemoveBackground(byte[] rgb, int width, int height, CancellationToken cancel)
+    /// <summary>The matte of the finished still from the catalog matter <paramref name="matter"/> (RMBG-1.4 unless the Remove Background Model parameter picked
+    /// another). Only the alpha plane of the engine's result is used.</summary>
+    /// <remarks>Needs engine 2.0.0-alpha.56 or newer; RMBG 3.0 needs the alpha.4xx builds that carry it.</remarks>
+    private async Task<byte[]> RemoveBackground(byte[] rgb, int width, int height, string matter, CancellationToken cancel)
     {
-        ModelSpec spec = await ResolveAuxModel("rmbg", Modality.Vision, cancel);
+        if (RemoveBackgroundMatters.ReleasesGeneratorFirst(matter))
+        {
+            // An 8B matter cannot sit beside the generator on a consumer card: evict the cached pipelines first, as the engine does for its own post step.
+            _engine.FreeMemory();
+        }
+        ModelSpec spec = await ResolveAuxModel(matter, Modality.Vision, cancel);
         VisionResult result = await RunVision(spec, new VisionRequest
         {
             Image = new EngineImage { Rgb = rgb, Width = width, Height = height },

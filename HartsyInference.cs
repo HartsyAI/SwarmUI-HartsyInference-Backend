@@ -10,6 +10,7 @@ using Newtonsoft.Json.Linq;
 using HartsyInference.Engine;
 using HartsyInference.Engine.Registry;
 using Hartsy.Extensions.HartsyInferenceBackend.Backends;
+using Hartsy.Extensions.HartsyInferenceBackend.Generation;
 using Hartsy.Extensions.HartsyInferenceBackend.Services;
 using Hartsy.Extensions.HartsyInferenceBackend.WebAPI;
 using EngineH3ChainPlanner = HartsyInference.Engine.Recipes.Video.MiniMaxH3ChainPlanner;
@@ -116,6 +117,7 @@ public class HartsyInference : Extension
     public static T2IRegisteredParam<double> VramChunkScaleParam;
 
     public static T2IParamGroup VideoRestoreParamGroup;
+    public static T2IRegisteredParam<string> RemoveBackgroundModelParam;
     public static T2IRegisteredParam<string> RestoreModelParam;
     public static T2IRegisteredParam<string> SeedVrGpuParam, RestoreGpuParam;
     public static T2IRegisteredParam<int> RestoreWidthParam;
@@ -865,6 +867,19 @@ public class HartsyInference : Extension
             // so free text would only produce typos that fail at generate time.
             GetValues: _ => [.. ModelCatalog.ForModality(Modality.Restore)
                 .Select(entry => $"{entry.Id}///{entry.DisplayName}")]));
+
+        // Which matte model core's Remove Background runs. Same group as that toggle, shown once it is on, RMBG-1.4 unless one is picked. The choices are
+        // the engine catalog's entries flagged BackgroundRemoval, so a new matte model appears here without a change in this extension.
+        RemoveBackgroundModelParam = T2IParamTypes.Register<string>(new(
+            "Remove Background Model",
+            "Which model Remove Background cuts the subject out with.\nRMBG-1.4 (default) is small and fast. Bria RMBG 3.0 draws the matte with an 8B diffusion model: softer edges and better hair, but it needs about 12 GB (the int8 build) and runs after the main model is released, "
+                + "so it adds its load time. Both RMBG 3.0 builds are non-commercial (CC BY-NC 4.0). Weights are fetched on first use.",
+            RemoveBackgroundMatters.DefaultId,
+            Toggleable: true,
+            Group: T2IParamTypes.RemoveBackground.Type.Group,
+            FeatureFlag: "hartsyinference",
+            GetValues: _ => [.. RemoveBackgroundMatters.Choices().Select(choice => $"{choice.Id}///{choice.Name}")],
+            DependNonDefault: T2IParamTypes.RemoveBackground.Type.ID));
 
         // Which GPU the SeedVR pass runs on, so the main model and SeedVR can each have a card. Core's SeedVR group when it is there,
         // else our Restore group. Only shown once a SeedVR model is picked: the choice means nothing until SeedVR runs.
