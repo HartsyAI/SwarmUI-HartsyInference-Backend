@@ -5,6 +5,7 @@ using Newtonsoft.Json.Linq;
 using SwarmUI.Accounts;
 using SwarmUI.Backends;
 using SwarmUI.Core;
+using SwarmUI.Media;
 using SwarmUI.Text2Image;
 using SwarmUI.Utils;
 using SwarmUI.WebAPI;
@@ -14,6 +15,8 @@ using HartsyInference.Engine.Planning;
 using HartsyInference.Engine.Recipes;
 // The class name collides with the trailing namespace segment, so alias it explicitly.
 using SiBackend = Hartsy.Extensions.HartsyInferenceBackend.Backends.HartsyInferenceBackend;
+using EngineVisionDepthMap = HartsyInference.Engine.Requests.VisionDepthMap;
+using EngineVisionResult = HartsyInference.Engine.Requests.VisionResult;
 using GpuChoices = Hartsy.Extensions.HartsyInferenceBackend.Backends.GpuChoices;
 
 namespace Hartsy.Extensions.HartsyInferenceBackend.WebAPI;
@@ -41,7 +44,8 @@ public static class HartsyInferenceWebAPI
         API.RegisterAPICall(HartsyInferenceGetDeviceInfo, false, HartsyInferencePermissions.PermAdminHartsyInference);
         API.RegisterAPICall(HartsyInferenceClearCache, true, HartsyInferencePermissions.PermAdminHartsyInference);
         API.RegisterAPICall(HartsyInferenceListGpus, false, Permissions.ViewBackendsList);
-        HartsyLogs.Init("Web API routes registered ('supported-archs', 'probe-model', 'model-features', 'model-defaults', 'image-inputs', 'list-pipelines', 'device-info', 'clear-cache', 'list-gpus').");
+        API.RegisterAPICall(HartsyInferenceMetricDepth, false, HartsyInferencePermissions.PermUseHartsyInference);
+        HartsyLogs.Init("Web API routes registered ('supported-archs', 'probe-model', 'model-features', 'model-defaults', 'image-inputs', 'list-pipelines', 'device-info', 'clear-cache', 'list-gpus', 'metric-depth').");
     }
 
     /// <summary>Enumerate every live HartsyInference backend instance with its handler data.</summary>
@@ -411,6 +415,95 @@ public static class HartsyInferenceWebAPI
             ["values"] = new JArray(choices.Select(c => c.Value)),
             ["names"] = new JArray(choices.Select(c => c.Name)),
         };
+    }
+
+    /// <summary>POST /API/HartsyInferenceMetricDepth: Depth Pro 2 metric depth for one image: a near-is-white depth picture plus the depth in metres, the focal length used and which
+    /// pixels are valid. One image only (no views, no video). The weights must already be on disk: they are research-only (Apple Machine Learning Research Model License), so this
+    /// route never downloads them.</summary>
+    /// <param name="image">The image as a data URL (<c>data:image/png;base64,...</c>), as every Swarm image field.</param>
+    /// <param name="model">A Depth Pro 2 catalog id: <c>depthpro2-s</c> (default), <c>-b</c>, <c>-l</c> or <c>-h</c>.</param>
+    /// <param name="focal_px">The camera's focal length in pixels; 0 or less lets the model estimate it.</param>
+    /// <param name="return_arrays">Also return the float32 depth in metres (<c>depth_f32_base64</c>, row-major, infinite depth stays Infinity) and the validity mask (<c>valid_mask_u8_base64</c>, 1 valid, 0 not).</param>
+    public static async Task<JObject> HartsyInferenceMetricDepth(Session session, string image, string model = "", double focal_px = 0, bool return_arrays = false)
+    {
+        if (string.IsNullOrWhiteSpace(image))
+        {
+            return new JObject { ["success"] = false, ["error"] = "No image given." };
+        }
+        string modelId;
+        try
+        {
+            modelId = MetricDepthMaps.IdFor(model);
+        }
+        catch (ArgumentException ex)
+        {
+            return new JObject { ["success"] = false, ["error"] = ex.Message };
+        }
+        SiBackend backend = EnumerateBackends().Select(b => b.backend).FirstOrDefault(b => b.Status == BackendStatus.RUNNING);
+        if (backend is null)
+        {
+            return new JObject { ["success"] = false, ["error"] = "No HartsyInference backend is running." };
+        }
+        Image input;
+        byte[] rgb;
+        int width;
+        int height;
+        try
+        {
+            input = ImageFile.FromDataString(image) as Image;
+            (rgb, width, height) = RgbToImage.ToHwcRgb(input);
+        }
+        catch (Exception ex)
+        {
+            return new JObject { ["success"] = false, ["error"] = $"The image could not be read: {ex.Message}" };
+        }
+        System.Diagnostics.Stopwatch clock = System.Diagnostics.Stopwatch.StartNew();
+        EngineVisionResult result;
+        try
+        {
+            result = await backend.RunMetricDepth(modelId, rgb, width, height, focal_px > 0 ? focal_px : null, Program.GlobalProgramCancel);
+        }
+        catch (SwarmReadableErrorException ex)
+        {
+            return new JObject { ["success"] = false, ["error"] = ex.Message };
+        }
+        clock.Stop();
+        EngineVisionDepthMap map = result.DepthMap;
+        if (map is null || result.Camera is null)
+        {
+            return new JObject { ["success"] = false, ["error"] = "The engine returned no metric depth: its build predates Depth Pro 2." };
+        }
+        MetricDepthMaps.Summary summary = MetricDepthMaps.Summarize(map, result.Camera.Fx);
+        JObject response = new()
+        {
+            ["success"] = true,
+            ["model"] = modelId,
+            ["width"] = summary.Width,
+            ["height"] = summary.Height,
+            ["depth_kind"] = "metric_meters",
+            ["focal_px"] = summary.FocalPx,
+            ["focal_given"] = focal_px > 0,
+            ["valid_fraction"] = summary.ValidFraction,
+            ["min_m"] = double.IsNaN(summary.MinMetres) ? null : summary.MinMetres,
+            ["median_m"] = double.IsNaN(summary.MedianMetres) ? null : summary.MedianMetres,
+            ["max_m"] = double.IsNaN(summary.MaxMetres) ? null : summary.MaxMetres,
+            ["elapsed_seconds"] = Math.Round(clock.Elapsed.TotalSeconds, 2),
+            ["depth_image"] = RgbToImage.FromHwcRgb(MetricDepthMaps.DisparityRgb(map), summary.Width, summary.Height).AsDataString(),
+            ["depth_image_note"] = "Near is white, farthest valid pixel is dark, invalid pixels (sky) are black: usable as a depth control image with the ControlNet Preprocessor set to None.",
+        };
+        if (return_arrays)
+        {
+            response["depth_f32_base64"] = Convert.ToBase64String(System.Runtime.InteropServices.MemoryMarshal.AsBytes(map.Values.Data.AsSpan()));
+            float[] valid = map.ValidMask?.Data;
+            byte[] mask = new byte[map.Values.Data.Length];
+            for (int i = 0; i < mask.Length; i++)
+            {
+                mask[i] = (byte)(valid is null || valid[i] != 0f ? 1 : 0);
+            }
+            response["valid_mask_u8_base64"] = Convert.ToBase64String(mask);
+            response["array_shape"] = new JArray(summary.Height, summary.Width);
+        }
+        return response;
     }
 
     /// <summary>POST /API/HartsyInferenceClearCache: evict the pipeline cache. <paramref name="backend_id"/>

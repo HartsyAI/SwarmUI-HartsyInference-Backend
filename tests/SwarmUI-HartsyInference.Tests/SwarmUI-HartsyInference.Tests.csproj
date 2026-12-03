@@ -22,6 +22,7 @@
         <Compile Include="..\..\Generation\HostMemoryFailure.cs" Link="HostMemoryFailure.cs" />
         <Compile Include="..\..\Generation\LongCatAvatarResolver.cs" Link="LongCatAvatarResolver.cs" />
         <Compile Include="..\..\Generation\LongCatVideoResolver.cs" Link="LongCatVideoResolver.cs" />
+        <Compile Include="..\..\Generation\MetricDepthMaps.cs" Link="MetricDepthMaps.cs" />
         <Compile Include="..\..\Generation\MovieRollResolver.cs" Link="MovieRollResolver.cs" />
         <Compile Include="..\..\Generation\OvbResolver.cs" Link="OvbResolver.cs" />
         <Compile Include="..\..\Generation\RemoveBackgroundMatters.cs" Link="RemoveBackgroundMatters.cs" />

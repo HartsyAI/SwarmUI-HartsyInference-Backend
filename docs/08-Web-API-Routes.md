@@ -12,7 +12,7 @@ custom node packs, extracting LoRAs, compiling TensorRT engines. We're
 in-process and have no workflow IR, so most of those concerns vanish.
 
 Our routes are about diagnostics, cache management, and architecture coverage.
-All of them are read-only except `HartsyInferenceClearCache`.
+All of them are read-only except `HartsyInferenceClearCache`. `HartsyInferenceMetricDepth` is the one route that runs a model (Depth Pro 2 metric depth).
 
 ## Registration
 
@@ -28,6 +28,7 @@ public static void Register()
     API.RegisterAPICall(HartsyInferenceGetDeviceInfo, false, HartsyInferencePermissions.PermAdminHartsyInference);
     API.RegisterAPICall(HartsyInferenceClearCache, true, HartsyInferencePermissions.PermAdminHartsyInference);
     API.RegisterAPICall(HartsyInferenceListGpus, false, Permissions.ViewBackendsList);
+    API.RegisterAPICall(HartsyInferenceMetricDepth, false, HartsyInferencePermissions.PermUseHartsyInference);
 }
 ```
 
@@ -368,6 +369,53 @@ Each list is built once per process from the engine's own device probes.
 Under CUDA, values are CUDA ordinals for the GPUs that pass the engine's test computation.
 Under Vulkan, `0` lets the engine pick, and the rest are the loader's raw indices, without
 software rasterizers. On CPU the single entry is `0`.
+
+### `HartsyInferenceMetricDepth`
+
+`Task<JObject> HartsyInferenceMetricDepth(Session session, string image, string model = "", double focal_px = 0, bool return_arrays = false)`
+
+Depth Pro 2 metric depth for **one image**: a near-is-white depth picture, the depth in metres, the focal length used and which pixels are valid. Runs on the first running
+HartsyInference backend, one job at a time with the generations. There is no multi-view and no video here (the engine CLI and HTTP API do those). The weights are research-only
+(Apple Machine Learning Research Model License), so the route never downloads them: a size that is not on disk is an error that names `hartsy pull <id>`.
+
+| | |
+|---|---|
+| Method | POST |
+| Path | `/API/HartsyInferenceMetricDepth` |
+| Permission | `use_hartsyinference` |
+| Mutating | false |
+
+**Inputs:**
+```json
+{
+  "session_id": "...",
+  "image": "data:image/png;base64,...",
+  "model": "depthpro2-s",
+  "focal_px": 0,
+  "return_arrays": false
+}
+```
+
+`model` is `depthpro2-s` (default), `depthpro2-b`, `depthpro2-l` or `depthpro2-h` (H+). `focal_px` of 0 or less lets the model estimate the focal length.
+
+**Returns:**
+```json
+{
+  "success": true,
+  "model": "depthpro2-s",
+  "width": 1024, "height": 472,
+  "depth_kind": "metric_meters",
+  "focal_px": 1010.2, "focal_given": false,
+  "valid_fraction": 0.97, "min_m": 3.1, "median_m": 14.8, "max_m": 210.4,
+  "elapsed_seconds": 1.6,
+  "depth_image": "data:image/png;base64,...",
+  "depth_image_note": "..."
+}
+```
+
+`depth_image` is the inverse depth stretched over the valid pixels (near white, invalid pixels such as sky black), the same contract as the depth ControlNet annotator, so it can be
+fed back as a ControlNet image with the Preprocessor set to None. With `return_arrays`, the response also has `depth_f32_base64` (row-major little-endian float32 metres; infinite
+depth stays Infinity), `valid_mask_u8_base64` (1 valid, 0 not) and `array_shape` (`[height, width]`). The image runs at its own size; the engine refuses one over 16384 patch tokens.
 
 ### `HartsyInferenceClearCache`
 

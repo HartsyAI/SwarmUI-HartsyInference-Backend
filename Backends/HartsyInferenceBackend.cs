@@ -1255,6 +1255,42 @@ public class HartsyInferenceBackend : AbstractT2IBackend
         return alpha;
     }
 
+    /// <summary>One Depth Pro 2 metric-depth pass on one image, for the HartsyInferenceMetricDepth route. Runs on this backend's engine, one job at a time with the generations.</summary>
+    /// <remarks>Never downloads: the Depth Pro 2 weights are research-only (Apple Machine Learning Research Model License), so a missing file is an error that names <c>hartsy pull</c>, not a fetch.
+    /// One image only: views and video are not offered here.</remarks>
+    public async Task<VisionResult> RunMetricDepth(string modelId, byte[] rgb, int width, int height, double? focalPx, CancellationToken cancel)
+    {
+        if (_engine is null)
+        {
+            throw new SwarmReadableErrorException("HartsyInference: this backend is not initialised yet, so it cannot run Depth Pro 2.");
+        }
+        ModelSpec spec = ModelResolver.Resolve(modelId, null, Modality.Vision);
+        if (spec.Catalog is not null)
+        {
+            IReadOnlyList<ModelAsset> missing = ModelDownloader.MissingAssets(spec.Catalog);
+            if (missing.Count > 0)
+            {
+                throw new SwarmReadableErrorException(
+                    $"HartsyInference: '{modelId}' is not downloaded ({missing.Count} file(s) missing). Its weights are research-only (Apple Machine Learning Research Model License), "
+                    + $"so Swarm does not fetch them: run `hartsy pull {modelId}` yourself first.");
+            }
+        }
+        await _genLock.WaitAsync(cancel);
+        try
+        {
+            return await RunVision(spec, new VisionRequest
+            {
+                Image = new EngineImage { Rgb = rgb, Width = width, Height = height },
+                Mode = VisionMode.MetricDepth,
+                FocalLengthPx = focalPx,
+            }, "metric depth", cancel);
+        }
+        finally
+        {
+            _genLock.Release();
+        }
+    }
+
     /// <summary>One vision call with readable failure text. VRAM, host-memory and cancellation errors pass through so the retry, refusal and cancel paths still see them.</summary>
     private async Task<VisionResult> RunVision(ModelSpec spec, VisionRequest request, string label, CancellationToken cancel)
     {
