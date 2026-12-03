@@ -102,12 +102,73 @@ public sealed class LongCatAvatarResolverTests
     }
 
     [Fact]
-    public void A15FolderHoldingTheA16LayoutIsRefusedNotRunAsA15()
+    public void A16BaseFolderResolvesToTheSixteenBf16Row()
     {
-        string shard = Path.Combine(Root("avatar-1.5"), "base_model", "diffusion_pytorch_model-00001-of-00006.safetensors");
-        string a = Path.Combine(Root("avatar-1.5"), "loraA", "lora.safetensors");
-        InvalidOperationException ex = Assert.Throws<InvalidOperationException>(() => LongCatAvatarResolver.Resolve(shard, Files(a)));
-        Assert.Contains("base_model_int8", ex.Message);
+        // The 1.6 release ships base_model beside base_model_int8; with loraA/loraB beside it, it is the engine's 1.6 BF16 row, not 1.5.
+        string shard = Path.Combine(Root("avatar-1.6"), "base_model", "diffusion_pytorch_model-00001-of-00006.safetensors");
+        string a = Path.Combine(Root("avatar-1.6"), "loraA", "lora.safetensors");
+        string b = Path.Combine(Root("avatar-1.6"), "loraB", "lora.safetensors");
+        LongCatAvatarResolver.Resolution r = LongCatAvatarResolver.Resolve(shard, Files(a, b));
+        Assert.Equal(LongCatAvatarResolver.Family16Bf16, r.FamilyId);
+        Assert.Equal(Path.Combine(Root("avatar-1.6"), "base_model"), r.DitFolder);
+        Assert.Empty(r.MissingFiles);
+    }
+
+    [Fact]
+    public void A16BaseFolderWithOnlyLoraAIsRefusedAsA16ByName()
+    {
+        string shard = Path.Combine(Root("avatar-1.6"), "base_model", "diffusion_pytorch_model-00001-of-00006.safetensors");
+        string a = Path.Combine(Root("avatar-1.6"), "loraA", "lora.safetensors");
+        LongCatAvatarResolver.Resolution r = LongCatAvatarResolver.Resolve(shard, Files(a));
+        Assert.Equal(LongCatAvatarResolver.Family16Bf16, r.FamilyId);
+        Assert.Single(r.MissingFiles);
+        Assert.Contains("loraB", r.MissingFiles[0]);
+        Assert.Contains("1.6", LongCatAvatarResolver.RefusalFor(r));
+    }
+
+    [Fact]
+    public void A15Int8FolderWithItsDmdLoraResolvesToTheFifteenInt8Row()
+    {
+        // The 1.5 release ships base_model_int8 too; with lora/dmd_lora beside it, it is 1.5 INT8, not 1.6.
+        string shard = Path.Combine(Root("avatar-1.5"), "base_model_int8", "quantized_model-00001-of-00004.safetensors");
+        string dmd = Path.Combine(Root("avatar-1.5"), "lora", "dmd_lora.safetensors");
+        LongCatAvatarResolver.Resolution r = LongCatAvatarResolver.Resolve(shard, Files(dmd));
+        Assert.Equal(LongCatAvatarResolver.Family15Int8, r.FamilyId);
+        Assert.Equal(Path.Combine(Root("avatar-1.5"), "base_model_int8"), r.DitFolder);
+        Assert.Empty(r.MissingFiles);
+        Assert.Null(LongCatAvatarResolver.RefusalFor(r));
+    }
+
+    [Fact]
+    public void AnInt8FolderWithNoLorasIsTakenAsA16AndNamesBothLoras()
+    {
+        string shard = Path.Combine(Root("avatar"), "base_model_int8", "quantized_model-00001-of-00004.safetensors");
+        LongCatAvatarResolver.Resolution r = LongCatAvatarResolver.Resolve(shard, Files());
+        Assert.Equal(LongCatAvatarResolver.Family16, r.FamilyId);
+        Assert.Equal(2, r.MissingFiles.Count);
+        Assert.Contains("1.6", LongCatAvatarResolver.RefusalFor(r));
+    }
+
+    [Fact]
+    public void AFolderWithBothLoraLayoutsIsRefused()
+    {
+        string shard = Path.Combine(Root("avatar"), "base_model_int8", "quantized_model-00001-of-00004.safetensors");
+        string a = Path.Combine(Root("avatar"), "loraA", "lora.safetensors");
+        string dmd = Path.Combine(Root("avatar"), "lora", "dmd_lora.safetensors");
+        InvalidOperationException ex = Assert.Throws<InvalidOperationException>(() => LongCatAvatarResolver.Resolve(shard, Files(a, dmd)));
+        Assert.Contains("dmd_lora", ex.Message);
+    }
+
+    [Theory]
+    [InlineData(LongCatAvatarResolver.Family15, false)]
+    [InlineData(LongCatAvatarResolver.Family15Int8, false)]
+    [InlineData(LongCatAvatarResolver.Family16, true)]
+    [InlineData(LongCatAvatarResolver.Family16Bf16, true)]
+    public void TheFourFamiliesAreTheEngineRows(string family, bool is16)
+    {
+        // LongCatAvatarVariants.RowIds: longcat-avatar, longcat-avatar-int8, longcat-avatar-1.6, longcat-avatar-1.6-bf16.
+        Assert.StartsWith("longcat-avatar", family);
+        Assert.Equal(is16, LongCatAvatarResolver.IsOnePointSix(family));
     }
 
     [Fact]
