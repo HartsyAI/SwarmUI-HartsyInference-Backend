@@ -166,6 +166,12 @@ only fight that cache, not warm it usefully.
   (lower resolution/frame-count/batch, set `DitShardGpuId` to pool a second card's VRAM, or set
   `LowVram` to stream instead of holding weights resident), and states plainly that the retry
   already failed, so this isn't a stale-cache problem.
+- **Out-of-host-memory refusal.** The Engine checks host RAM before a streamed run loads and throws
+  `OutOfHostMemoryException` (setting `vram.hostRamRefuse`); FastFrames' offloaded frame cache has its own check that the
+  Engine throws as a plain `InvalidOperationException`, recognised by its message. Both become a `SwarmUserErrorException`
+  built by `HostMemoryFailure`, which keeps the Engine's text (it already says what to change) and adds the required and
+  total MiB when reported. There is no retry and no redirect: the check is against the machine's RAM, which another GPU or a
+  freed cache does not change. One warning line is logged, no stack trace, and the backend stays usable.
 - **Output.** For each resulting `Image`, calls
   `takeOutput(new T2IEngine.ImageOutput { File = img, IsReal = true, GenTimeMS = totalMs })`.
 - **`finally`.** Disposes and clears `_cancelCts`, releases `_genLock` (handing the GPU to the
