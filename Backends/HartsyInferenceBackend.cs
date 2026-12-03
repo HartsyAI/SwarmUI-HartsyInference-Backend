@@ -1270,9 +1270,7 @@ public class HartsyInferenceBackend : AbstractT2IBackend
             IReadOnlyList<ModelAsset> missing = ModelDownloader.MissingAssets(spec.Catalog);
             if (missing.Count > 0)
             {
-                throw new SwarmReadableErrorException(
-                    $"HartsyInference: '{modelId}' is not downloaded ({missing.Count} file(s) missing). Its weights are research-only (Apple Machine Learning Research Model License), "
-                    + $"so Swarm does not fetch them: run `hartsy pull {modelId}` yourself first.");
+                throw new SwarmReadableErrorException(MetricDepthMaps.MissingWeightsMessage(modelId, missing.Count));
             }
         }
         await _genLock.WaitAsync(cancel);

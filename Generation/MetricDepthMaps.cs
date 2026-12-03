@@ -33,6 +33,11 @@ public static class MetricDepthMaps
         return id;
     }
 
+    /// <summary>The error for a Depth Pro 2 size whose files are not on disk: the weights are research-only, so Swarm names the command that fetches them instead of fetching.</summary>
+    public static string MissingWeightsMessage(string modelId, int missingFiles) =>
+        $"HartsyInference: '{modelId}' is not downloaded ({missingFiles} file(s) missing). Its weights are research-only (Apple Machine Learning Research Model License), "
+        + $"so Swarm does not fetch them: run `hartsy pull {modelId}` yourself first.";
+
     /// <summary>The depth statistics a response carries, in metres over the valid pixels.</summary>
     public sealed record Summary(int Width, int Height, double FocalPx, double ValidFraction, double MinMetres, double MedianMetres, double MaxMetres);
 

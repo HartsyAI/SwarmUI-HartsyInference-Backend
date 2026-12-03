@@ -33,6 +33,16 @@ public sealed class MetricDepthMapsTests
     public void IdFor_RefusesAnythingThatIsNotADepthPro2Model(string picked) => Assert.Throws<ArgumentException>(() => MetricDepthMaps.IdFor(picked));
 
     [Fact]
+    public void MissingWeightsMessage_NamesThePullCommandAndTheLicenceAndDoesNotOfferADownload()
+    {
+        string message = MetricDepthMaps.MissingWeightsMessage("depthpro2-b", 2);
+        Assert.Contains("`hartsy pull depthpro2-b`", message);
+        Assert.Contains("research-only", message);
+        Assert.Contains("2 file(s) missing", message);
+        Assert.Contains("does not fetch", message);
+    }
+
+    [Fact]
     public void DisparityRgb_NearIsWhiteFarIsDarkAndInvalidIsBlack()
     {
         // depths 1 m, 2 m, 4 m and a sky pixel (infinite, mask 0): inverse depth 1, 0.5, 0.25.
