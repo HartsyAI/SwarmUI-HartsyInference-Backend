@@ -159,6 +159,11 @@ engine's own output for `wan-21-14b` (its default `base` variant), wrapped in th
 Answers "will HartsyInference run this model, and how?" for a model already
 known to Swarm's `Stable-Diffusion` model set, without loading it.
 
+This route, `HartsyInferenceGetModelFeatures` and `HartsyInferenceGetModelDefaults` take the exact listed name, or a
+short name that SwarmUI's Model param would resolve (`T2IParamTypes.GetBestModelInList`, the shortest listed name that
+contains it): `fastframes-s` answers for `fastframes-s/kv_refiner.safetensors`, the file a generation request with that
+name runs.
+
 | | |
 |---|---|
 | Method | POST |
