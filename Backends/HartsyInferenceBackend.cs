@@ -273,6 +273,7 @@ public class HartsyInferenceBackend : AbstractT2IBackend
         "hartsy_wan_animate",
         "hartsy_audio_ref",
         "hartsy_h3_chain",
+        "hartsy_longcat_avatar",
         "hartsy_refedit_choice",
         "hartsy_anima_ref",
         "hartsy_reference_size",
@@ -2102,6 +2103,13 @@ public class HartsyInferenceBackend : AbstractT2IBackend
         int? frames = ResolveFrames(input);
         RefuseIncompatibleH3Conditioning(input, initImage, endFrame);
         (int? chainTotal, int chainContext) = ResolveH3Chain(input, frames);
+        if (IsLongCatAvatar(input))
+        {
+            // One segment (Frames) or a chain (ChainTotalFrames, with the engine's 93-frame segment); see Generation/LongCatAvatarLength.
+            LongCatAvatarLength.Plan longCatLength = PlanLongCatLength(input);
+            frames = longCatLength.Frames;
+            chainTotal = longCatLength.ChainTotalFrames;
+        }
         Dictionary<string, object> extra = new(StringComparer.Ordinal);
         Image reference = input.Get(HartsyInference.AnimateReferenceImageParam);
         // Comfy parity: a prompt-attached image is the Animate character reference, as core's WanPhantomSubjectToVideo workflow
@@ -2260,6 +2268,45 @@ public class HartsyInferenceBackend : AbstractT2IBackend
     {
         int k = (int)Math.Round((frames - 39) / 51.0, MidpointRounding.AwayFromZero);
         return 39 + Math.Max(0, k) * 51;
+    }
+
+    /// <summary>The length a LongCat-Video-Avatar request asked for: LongCat Avatar Total Frames, else Swarm's own frame count; null for neither.</summary>
+    private static int? RequestedLongCatFrames(T2IParamInput input) =>
+        NullableInt(input, HartsyInference.LongCatAvatarTotalFramesParam) ?? ResolveFrames(input);
+
+    /// <summary>The request's size for the LongCat chain limit; the model's 832x480 where it is unset.</summary>
+    private static (int Width, int Height) LongCatSize(T2IParamInput input) =>
+        (NullableInt(input, T2IParamTypes.Width) ?? LongCatAvatarLength.ReferenceWidth,
+            NullableInt(input, T2IParamTypes.Height) ?? LongCatAvatarLength.ReferenceHeight);
+
+    /// <summary>The clip length of a LongCat-Video-Avatar request. With no length asked for, the driving speech is decoded for its duration.</summary>
+    /// <exception cref="SwarmUserErrorException">The asked length is not on the 1 + 4k grid or is over the engine's chain limit.</exception>
+    private static LongCatAvatarLength.Plan PlanLongCatLength(T2IParamInput input)
+    {
+        (int width, int height) = LongCatSize(input);
+        int? requested = RequestedLongCatFrames(input);
+        double? speechSeconds = null;
+        if (requested is null && ToAudioClip(input.Get(HartsyInference.VideoAudioReferenceParam)) is AudioClip speech)
+        {
+            AudioBuffer decoded = AudioClipCodec.DecodeNative(speech);
+            speechSeconds = decoded is null || decoded.IsEmpty ? null : decoded.Seconds;
+        }
+        // ValidateVideo refused these already; checked again because a request can reach here without that pass.
+        if (LongCatAvatarLength.Refusal(requested, width, height) is string refusal)
+        {
+            throw new SwarmUserErrorException("HartsyInference: " + refusal);
+        }
+        LongCatAvatarLength.Plan plan = LongCatAvatarLength.For(requested, speechSeconds, width, height);
+        if (plan.Note is not null)
+        {
+            HartsyLogs.Warning(plan.Note);
+        }
+        if (plan.TotalFrames is int total)
+        {
+            HartsyLogs.Info($"LongCat-Video-Avatar: {total} frames ({LongCatAvatarLength.Seconds(total)}) at {width}x{height}, "
+                + (plan.Segments == 1 ? "one segment." : $"a chain of {plan.Segments} segments."));
+        }
+        return plan;
     }
 
     /// <summary>The requested frame count, or null to let the family's own default stand.</summary>
@@ -2878,6 +2925,11 @@ public class HartsyInferenceBackend : AbstractT2IBackend
             catch (InvalidOperationException ex)
             {
                 input.RefusalReasons.Add("HartsyInference: " + ex.Message);
+            }
+            (int lengthWidth, int lengthHeight) = LongCatSize(input);
+            if (LongCatAvatarLength.Refusal(RequestedLongCatFrames(input), lengthWidth, lengthHeight) is string lengthWhy)
+            {
+                input.RefusalReasons.Add("HartsyInference: " + lengthWhy);
             }
             if (input.RefusalReasons.Count > avatarReasonsBefore)
             {

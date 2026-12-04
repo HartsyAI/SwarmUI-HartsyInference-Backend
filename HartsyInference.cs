@@ -76,6 +76,10 @@ public class HartsyInference : Extension
     public static T2IRegisteredParam<int> H3ChainTotalFramesParam;
     public static T2IRegisteredParam<int> H3ChainContextFramesParam;
 
+    // LongCat-Video-Avatar clip length: one 93-frame segment, or a chain of segments. Model-gated (hartsy_longcat_avatar).
+    public static T2IParamGroup LongCatAvatarParamGroup;
+    public static T2IRegisteredParam<int> LongCatAvatarTotalFramesParam;
+
     /// <summary>Not shared with Comfy's Rescale CFG Multiplier: that node uses a different norm, so one slider would mean different strengths per backend.</summary>
     public static T2IRegisteredParam<double> CfgRescaleParam;
 
@@ -364,6 +368,10 @@ public class HartsyInference : Extension
                 + "segments that each hold the previous segment's tail fixed while denoising only their own new "
                 + "frames.");
 
+        LongCatAvatarParamGroup = new("LongCat Avatar", Toggles: true, Open: false,
+            Description: "LongCat-Video-Avatar clip length. Off, the clip follows the driving speech: one 93-frame segment (3.72 s) for "
+                + "speech up to that long, and a chain of segments that ends with the speech for anything longer.");
+
         AnimaReferenceParamGroup = new("Anima Reference", Toggles: true, Open: false,
             Description: "Makes Anima match a character in a reference image. Attach the reference image to the prompt box to use it; "
                 + "these settings only change how strongly and where the reference is applied. Leave them off for the recommended defaults. "
@@ -515,6 +523,21 @@ public class HartsyInference : Extension
             Toggleable: true,
             Group: MiniMaxH3ParamGroup,
             FeatureFlag: "hartsyinference,hartsy_h3_chain",
+            ChangeWeight: 2));
+
+        // LongCat-Video-Avatar clip length. The backend maps it to VideoRequest.Frames (one segment) or ChainTotalFrames (a chain); see
+        // Generation/LongCatAvatarLength. 0 follows the driving speech. Swarm's own frame count is read when this is off.
+        LongCatAvatarTotalFramesParam = T2IParamTypes.Register<int>(new(
+            "LongCat Avatar Total Frames",
+            "LongCat-Video-Avatar: length of the finished video in frames, at a fixed 25 fps.\n"
+                + "Up to 93 frames (3.72 s) is one segment. Longer clips are made as a chain of segments: 94 to 173 frames is two, 174 to 253 three. Each extra segment takes about as long as the first.\n"
+                + "Must be 1 + a multiple of 4 (for example 93, 97, 173, 241); any other value is refused, not rounded.\n"
+                + "The engine keeps a whole chain in memory, so it makes at most 241 frames (9.64 s) at 832x480, and more at smaller sizes.\n"
+                + "0 (default) follows the driving speech: the clip ends with the speech, up to that limit.",
+            "0", Min: 0, Max: 4097, Step: 4,
+            Toggleable: true,
+            Group: LongCatAvatarParamGroup,
+            FeatureFlag: "hartsyinference,hartsy_longcat_avatar",
             ChangeWeight: 2));
 
         // Sampler and TCFG are not registered here. The backend reads Comfy's "Sampler" and "Use TCFG" instead
