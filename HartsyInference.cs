@@ -48,6 +48,9 @@ public class HartsyInference : Extension
     public static T2IRegisteredParam<Image> AnimateReferenceImageParam;
 
     public static T2IRegisteredParam<SwarmUI.Media.AudioFile> VideoAudioReferenceParam;
+
+    /// <summary>Runs the driving speech through the Kim_Vocal_2 separator first (VideoRequest.SeparateDrivingVocals). Off by default.</summary>
+    public static T2IRegisteredParam<bool> SeparateVocalsParam;
     public static T2IRegisteredParam<bool> AnimateAutoPreprocessParam;
     public static T2IRegisteredParam<Image> AnimatePoseVideoParam;
     public static T2IRegisteredParam<int> AnimateTotalFramesParam;
@@ -490,8 +493,23 @@ public class HartsyInference : Extension
         // Maps to the engine's VideoRequest.VideoAudioReference beside core's Video Audio Input.
         VideoAudioReferenceParam = T2IParamTypes.Register<SwarmUI.Media.AudioFile>(new(
             "Video Audio Reference",
-            "For audio+video models that support a reference audio clip (e.g. MiniMax-H3 voice reference): the generated soundtrack imitates this clip's voice/style rather than treating it as literal input audio.",
+            "For audio+video models that support a reference audio clip (e.g. MiniMax-H3 voice reference): the generated soundtrack imitates this clip's voice/style rather than treating it as literal input audio.\n"
+                + "For LongCat-Video-Avatar this is the driving speech: the person in the Init Image lip-syncs to it, and it is the video's soundtrack.",
             null,
+            Toggleable: true,
+            Group: T2IParamTypes.GroupAdvancedVideo,
+            FeatureFlag: "hartsyinference,hartsy_audio_ref",
+            ChangeWeight: 2));
+
+        // Maps to the engine's VideoRequest.SeparateDrivingVocals. Off by default: the separator runs on the CPU and takes minutes. A request
+        // is refused, not downloaded for, when the separator file is missing (Generation/KimVocal2Files), and refused on models without driving audio.
+        SeparateVocalsParam = T2IParamTypes.Register<bool>(new(
+            "Separate Vocals",
+            "Separate the voice from music before driving the lips; slower; needs the separator model.\n"
+                + "Runs the driving speech (Video Audio Reference) through the Kim_Vocal_2 vocal separator first, so background music or noise does not move the mouth. "
+                + "It runs on the CPU and can take minutes. The video's soundtrack is then the separated voice.\n"
+                + "Needs Kim_Vocal_2.onnx in the models folder under audio/fx/kim-vocal-2; without it the generation is refused, not downloaded for.",
+            "false",
             Toggleable: true,
             Group: T2IParamTypes.GroupAdvancedVideo,
             FeatureFlag: "hartsyinference,hartsy_audio_ref",

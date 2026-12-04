@@ -171,7 +171,20 @@ Into core's own groups:
 | `CFG Rescale` | Alternate Guidance |
 | `Init Image Mode` | Init Image |
 | `Video Audio Reference` | Advanced Video (beside core's `Video Audio Input`) |
+| `Separate Vocals` | Advanced Video (beside `Video Audio Reference`, same `hartsy_audio_ref` flag) |
 | `FaceID V2 Weight` | Image Prompting (flagged `"ipadapter"`, not `"hartsyinference"`, so it appears whenever an IP-Adapter is selected rather than only when our backend is picked) |
+
+`Separate Vocals` (off by default) maps to the engine's `VideoRequest.SeparateDrivingVocals`: before
+generation the driving speech (`Video Audio Reference`) goes through the Kim_Vocal_2 vocal separator,
+so music or noise under the speech does not drive the lips (LongCat-Video-Avatar's upstream demo
+always separates). It runs on the CPU and can take minutes. The engine then hands back the separated
+voice as the soundtrack, so the video's audio is the voice alone, not the original mix. It is refused
+on a model without driving audio (`VideoFeatures.DrivingAudio`), with no Video Audio Reference, and when
+`Kim_Vocal_2.onnx` is in neither place the engine reads it from: `{models}/audio/fx/kim-vocal-2/` or the
+engine's audio download cache (`fx/meituan-longcat--LongCat-Video-Avatar-1.6/vocal_separator/`). The
+engine would download the file (66.8 MB) in that case; this extension refuses instead
+(`Generation/KimVocal2Files`). The copy inside a LongCat-Video-Avatar-1.6 checkpoint's own
+`vocal_separator` folder is not read: place or link it into the first folder.
 
 Into model-family groups:
 
