@@ -217,7 +217,7 @@ Into model-family groups:
     (9.64 s) at 832x480, the same pixel count at other sizes (`LongCatAvatarRecipe.MaxChainFrames`,
     mirrored in `LongCatAvatarLength.MaxChainFramesAtReferenceSize`). A longer request is refused
     with the largest length that fits at the request's size.
-  - **Default.** With the param off (or 0), Swarm's own `Text2Video Frames` / `Video Frames` are read
+  - **Default.** The param steps 1, 5, ..., 93, 97, ... and shows 93 when switched on. With it off, Swarm's own `Text2Video Frames` / `Video Frames` are read
     when a request sends them (API callers), under the same rules. With neither, the clip follows
     the driving speech (`Video Audio Reference`): speech up to 3.72 s gets the engine's one 93-frame
     segment, and longer speech a chain that ends with it, snapped up to the grid and cut to the limit

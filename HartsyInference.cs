@@ -526,15 +526,15 @@ public class HartsyInference : Extension
             ChangeWeight: 2));
 
         // LongCat-Video-Avatar clip length. The backend maps it to VideoRequest.Frames (one segment) or ChainTotalFrames (a chain); see
-        // Generation/LongCatAvatarLength. 0 follows the driving speech. Swarm's own frame count is read when this is off.
+        // Generation/LongCatAvatarLength. Off, Swarm's own frame count is read when a request sends one, else the clip follows the driving speech.
         LongCatAvatarTotalFramesParam = T2IParamTypes.Register<int>(new(
             "LongCat Avatar Total Frames",
             "LongCat-Video-Avatar: length of the finished video in frames, at a fixed 25 fps.\n"
                 + "Up to 93 frames (3.72 s) is one segment. Longer clips are made as a chain of segments: 94 to 173 frames is two, 174 to 253 three. Each extra segment takes about as long as the first.\n"
                 + "Must be 1 + a multiple of 4 (for example 93, 97, 173, 241); any other value is refused, not rounded.\n"
                 + "The engine keeps a whole chain in memory, so it makes at most 241 frames (9.64 s) at 832x480, and more at smaller sizes.\n"
-                + "0 (default) follows the driving speech: the clip ends with the speech, up to that limit.",
-            "0", Min: 0, Max: 4097, Step: 4,
+                + "Leave it off to follow the driving speech: the clip ends with the speech, up to that limit (one 93-frame segment for speech up to 3.72 s).",
+            "93", Min: 1, Max: 4097, Step: 4,
             Toggleable: true,
             Group: LongCatAvatarParamGroup,
             FeatureFlag: "hartsyinference,hartsy_longcat_avatar",
