@@ -2185,8 +2185,9 @@ public class HartsyInferenceBackend : AbstractT2IBackend
             VideoEndFrame = endFrame is null ? null : ToEngineImage(endFrame),
             VideoAudioInput = ToAudioClip(input.Get(T2IParamTypes.VideoAudioInput)),
             VideoAudioReference = ToAudioClip(input.Get(HartsyInference.VideoAudioReferenceParam)),
-            // ValidateVideo refused this when the separator file is missing, so the engine never downloads it here.
-            SeparateDrivingVocals = input.Get(HartsyInference.SeparateVocalsParam, false),
+            // Checked again here, not only in ValidateVideo: with the file missing the engine would download it.
+            SeparateDrivingVocals = input.Get(HartsyInference.SeparateVocalsParam, false)
+                && (SeparatorMissingRefusal() is string separatorWhy ? throw new SwarmUserErrorException("HartsyInference: " + separatorWhy) : true),
             // On Animate checkpoints the prompt-attached image is consumed above as the character reference; passing it here too would trip the feature gate.
             ReferenceImages = isAnimate ? null : BuildReferenceImages(input),
             ReferenceVideos = BuildReferenceVideos(input),
