@@ -203,6 +203,25 @@ Into model-family groups:
   *Editing* (source audio, edit mode, repaint span, cover strength), *Planner* (the 5 Hz LM
   planner and its sampling knobs), *Guidance* (solver, ADG, CFG interval).
 - **`YueParamGroup`** ("YuE") — the Stage-1 sampling knobs.
+- **`LongCatAvatarParamGroup`** ("LongCat Avatar", flag `hartsy_longcat_avatar`) — `LongCat Avatar Total
+  Frames`, the clip length of LongCat-Video-Avatar 1.5 and 1.6 (`Generation/LongCatAvatarLength`). The
+  engine forces 25 fps. Up to 93 frames (3.72 s) is one segment, sent as `VideoRequest.Frames`. A longer
+  clip is a chain, sent as `VideoRequest.ChainTotalFrames` with the engine's 93-frame segment: the first
+  segment makes 93 frames and each later one 80 new frames after a 13-frame context, so 94-173 frames is
+  two segments and 174-253 three, each costing about one segment's time. The engine trims the chain to
+  the length asked for.
+  - **Grid.** A length must be 1 + a multiple of 4 (93, 97, ..., 173, 241). The engine itself only
+    snaps a single segment and trims a chain; this extension refuses any other value instead, naming
+    the two nearest lengths, so the clip is never a different length from the one asked for.
+  - **Limit.** The engine keeps a chain's decoded frames in memory and refuses one over 241 frames
+    (9.64 s) at 832x480, the same pixel count at other sizes (`LongCatAvatarRecipe.MaxChainFrames`,
+    mirrored in `LongCatAvatarLength.MaxChainFramesAtReferenceSize`). A longer request is refused
+    with the largest length that fits at the request's size.
+  - **Default.** The param steps 1, 5, ..., 93, 97, ... and shows 93 when switched on. With it off, Swarm's own `Text2Video Frames` / `Video Frames` are read
+    when a request sends them (API callers), under the same rules. With neither, the clip follows
+    the driving speech (`Video Audio Reference`): speech up to 3.72 s gets the engine's one 93-frame
+    segment, and longer speech a chain that ends with it, snapped up to the grid and cut to the limit
+    (the log says when speech was cut).
 
 Nested groups are real: `T2IParamGroup` takes a `Parent`, which is how core nests Video Obscure
 Options under Advanced Video. A group needs no flag of its own — `hideUnsupportableParams` hides
@@ -215,9 +234,13 @@ model half is a `featureSetChangers` entry (core's hook, also used by SwarmUI-Au
 SwarmUI-API-Backends) that grants/removes a small set of `hartsy_*` flags from the selected
 model's compat class: `hartsy_ideogram4`, `hartsy_irisz`, `hartsy_ovb`, `hartsy_acestep`, `hartsy_yue`, `hartsy_wan_animate`,
 `hartsy_audio_ref`, `hartsy_refedit_choice`, `hartsy_anima_ref` (the Anima Reference group), and
-`hartsy_reference_size` (Reference Max Pixels, granted to both Anima and MOSS-Image). `hartsy_ovb` is the
+`hartsy_reference_size` (Reference Max Pixels, granted to both Anima and MOSS-Image), and
+`hartsy_longcat_avatar` (the LongCat Avatar group). `hartsy_ovb` is an
 exception: OVB shares its Klein base's compat class, so the flag follows the `ovb` field of
 `HartsyInferenceGetModelFeatures`, which is the backend's own rule (`ModelSupport.IsOvb`).
+`hartsy_longcat_avatar` is the other: core may class the avatar's DiT shards as Wan, so the flag follows
+that answer's `longcat_avatar` field (`LongCatAvatarResolver.IsAvatarDitFile`), and the same field also
+grants `hartsy_audio_ref`, since the avatar's driving speech is the `Video Audio Reference`.
 Params then require `"hartsyinference,<flag>"` —
 comma is **AND**. Every such flag must also be in `HartsyInferenceBackend.DeclaredFeatures`, or
 the generation is refused with a message naming no param; `WarnOnUndeclaredFeatureFlags` checks

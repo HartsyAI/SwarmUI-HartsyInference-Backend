@@ -69,7 +69,13 @@ const HartsyParamConfig = {
             flag: 'hartsy_audio_ref',
             // MiniMax-H3 ships fl2va (first/last frame) and ref2va (references) as separate checkpoints with
             // byte-identical key sets, so ModelSupport.MiniMaxH3TaskFeatures also has to go by name.
-            test: (compat, model) => compat === 'minimax-h3' && !model.includes('fl2va'),
+            // LongCat-Video-Avatar reads the Video Audio Reference as its driving speech.
+            test: (compat, model, features, info) => (compat === 'minimax-h3' && !model.includes('fl2va'))
+                || HartsyParamConfig.isLongCatAvatar(compat, info),
+        },
+        {
+            flag: 'hartsy_longcat_avatar',
+            test: (compat, model, features, info) => HartsyParamConfig.isLongCatAvatar(compat, info),
         },
         {
             flag: 'hartsy_reference_size',
@@ -77,6 +83,14 @@ const HartsyParamConfig = {
             test: (compat) => compat === 'anima' || compat === 'moss-image',
         },
     ],
+
+    /**
+     * LongCat-Video-Avatar, by the backend's own folder rule (HartsyInferenceGetModelFeatures' `longcat_avatar`): core may class
+     * its shards as Wan. Before that answer arrives, the extension's own compat class is the guess.
+     */
+    isLongCatAvatar(compat, info) {
+        return info ? !!info.longcat_avatar : compat === 'longcat-avatar-video';
+    },
 
     /** Every flag this file controls. Anything not granted this pass is removed. */
     get allFlags() {
@@ -123,7 +137,7 @@ const HartsyModelFeatures = {
         return `${modelName}|${arch}`;
     },
 
-    /** The model's extra answer ({ ovb }), or null when not fetched yet. */
+    /** The model's extra answer ({ ovb, longcat_avatar }), or null when not fetched yet. */
     info(modelName, arch) {
         let key = this.key(modelName, arch);
         return modelName && key in this.infoByModel ? this.infoByModel[key] : null;
@@ -148,7 +162,7 @@ const HartsyModelFeatures = {
                 return;
             }
             this.byModel[key] = data.features;
-            this.infoByModel[key] = { ovb: !!data.ovb };
+            this.infoByModel[key] = { ovb: !!data.ovb, longcat_avatar: !!data.longcat_avatar };
             reviseBackendFeatureSet();
         }, 0, () => { delete this.pending[key]; });
     },

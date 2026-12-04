@@ -254,6 +254,8 @@ public static class HartsyInferenceWebAPI
             ["variant_source"] = recipe?.VariantSource?.ToString().ToLowerInvariant(),
             // The backend's own Open Vision Banana rule, so the gen page shows the task params exactly where the backend runs them.
             ["ovb"] = ModelSupport.IsOvb(model),
+            // The backend's own LongCat-Video-Avatar rule (by folder). Core may class the shards as Wan, so the gen page cannot go by compat class.
+            ["longcat_avatar"] = LongCatAvatarResolver.IsAvatarDitFile(model.RawFilePath),
         };
     }
 
