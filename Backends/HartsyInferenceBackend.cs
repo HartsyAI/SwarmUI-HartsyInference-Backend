@@ -39,6 +39,7 @@ using EngineWanAnimate = HartsyInference.Engine.Recipes.Video.WanAnimateRecipePi
 using EngineH3ChainPlanner = HartsyInference.Engine.Recipes.Video.MiniMaxH3ChainPlanner;
 using EngineH3Geometry = HartsyInference.Diffusion.Models.Denoisers.MiniMaxH3Geometry;
 using EngineH3Recipe = HartsyInference.Engine.Recipes.Video.MiniMaxH3Recipe;
+using AudioModelCache = HartsyInference.Audio.Cache.AudioModelCache;
 
 namespace Hartsy.Extensions.HartsyInferenceBackend.Backends;
 
@@ -2192,6 +2193,9 @@ public class HartsyInferenceBackend : AbstractT2IBackend
             VideoEndFrame = endFrame is null ? null : ToEngineImage(endFrame),
             VideoAudioInput = ToAudioClip(input.Get(T2IParamTypes.VideoAudioInput)),
             VideoAudioReference = ToAudioClip(input.Get(HartsyInference.VideoAudioReferenceParam)),
+            // Checked again here, not only in ValidateVideo: with the file missing the engine would download it.
+            SeparateDrivingVocals = input.Get(HartsyInference.SeparateVocalsParam, false)
+                && (SeparatorMissingRefusal() is string separatorWhy ? throw new SwarmUserErrorException("HartsyInference: " + separatorWhy) : true),
             // On Animate checkpoints the prompt-attached image is consumed above as the character reference; passing it here too would trip the feature gate.
             ReferenceImages = isAnimate ? null : BuildReferenceImages(input),
             ReferenceVideos = BuildReferenceVideos(input),
@@ -2962,6 +2966,8 @@ public class HartsyInferenceBackend : AbstractT2IBackend
                 || (animateCheckpoint && hasRefImages)),
             (VideoFeatures.LongFormChain, "long-form chaining (H3 Chain Total Frames)",
                 input.TryGet(HartsyInference.H3ChainTotalFramesParam, out int chainCheck) && chainCheck > 0),
+            (VideoFeatures.DrivingAudio, "vocal separation of driving audio (Separate Vocals)",
+                input.Get(HartsyInference.SeparateVocalsParam, false)),
         ];
         foreach ((VideoFeatures feature, string name, bool requested) in videoChecks)
         {
@@ -2980,6 +2986,21 @@ public class HartsyInferenceBackend : AbstractT2IBackend
                 return false;
             }
         }
+        if (input.Get(HartsyInference.SeparateVocalsParam, false))
+        {
+            if (input.Get(HartsyInference.VideoAudioReferenceParam) is null)
+            {
+                input.RefusalReasons.Add("HartsyInference: Separate Vocals works on the driving speech, and no Video Audio Reference is set. "
+                    + "Set one, or turn Separate Vocals off.");
+                return false;
+            }
+            // The engine downloads the separator when it finds none; refuse instead, naming where to put it.
+            if (SeparatorMissingRefusal() is string separatorWhy)
+            {
+                input.RefusalReasons.Add("HartsyInference: " + separatorWhy);
+                return false;
+            }
+        }
         // Feature-driven: MiniMax-H3 merges LoRAs, other video families do not read them, and silently dropping a LoRA is worse than refusing it.
         if (input.TryGet(T2IParamTypes.Loras, out List<string> loras) && loras is not null && loras.Count > 0
             && (videoSupported & VideoFeatures.Lora) == 0)
@@ -2995,6 +3016,16 @@ public class HartsyInferenceBackend : AbstractT2IBackend
             return false;
         }
         return true;
+    }
+
+    /// <summary>The refusal for Separate Vocals when the Kim_Vocal_2 file is in neither place the engine reads it from, else null.</summary>
+    /// <remarks>The audio models folder is resolved as the engine resolves it (the models root the backend set, then the audio folder in
+    /// any case); the cache root is the engine's own <see cref="AudioModelCache.CacheRoot"/>. Nothing is created or downloaded.</remarks>
+    private static string SeparatorMissingRefusal()
+    {
+        string placed = KimVocal2Files.PlacedPath(ModelFolders.Under(RepoPaths.ModelsRoot(), ModelFolders.Audio));
+        string cached = KimVocal2Files.CachePath(AudioModelCache.CacheRoot);
+        return KimVocal2Files.MissingRefusal(placed, cached, KimVocal2Files.IsUsableFile);
     }
 
     /// <summary>Checks each composition object against the features the family's Engine recipe declares, and refuses by name.</summary>
