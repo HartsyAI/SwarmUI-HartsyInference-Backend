@@ -21,6 +21,7 @@ not here — they move too fast for a hand-maintained table to stay honest.
   classes claim the shard that carries their marker tensor, so the "Iris-Z" group is also shown
   for any model whose path contains `iris-z`. The `rgbd` task skips the restore, upscale and
   cutout passes, and estimates depth at the task's working size, not always the image's own.
+- **Ming-Image 0.2 Design has not run on real weights through Swarm.** The engine path is tested on CPU with the manifest's own sizes and hashes; the GPU run through `/API/GenerateText2Image` is pending. Swarm sends its CFG Scale as set, and the engine's Ming default is 1, so set CFG Scale to 1. A negative prompt, LoRA, ControlNet, Init Image, inpainting, a refiner, the restore, SeedVR, upscale and Remove Background passes and a VAE override are refused by name.
 - **Single-batch only.** Batch > 1 not validated; several pipelines are explicitly
   sized for B=1 in their activation buffers.
 - **SeedVR2 restore on a fresh install** (found 2026-09-09 on swarm.hartsy.ai, where the

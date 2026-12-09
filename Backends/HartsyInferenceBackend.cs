@@ -970,6 +970,12 @@ public class HartsyInferenceBackend : AbstractT2IBackend
             byte[] alpha = await RemoveBackground(rgb, width, height, matter, cancel);
             return RgbToImage.FromHwcRgba(rgb, alpha, width, height);
         }
+        // Ming-Image's engine alpha is the output's own matte. The Swarm-only passes that could resize the image are refused for Ming (ValidateImageFeatures),
+        // so the alpha still matches the size it was made at.
+        if (family.Id == MingImageClassification.EngineFamilyId && result.HasAlpha && width == result.Width && height == result.Height)
+        {
+            return RgbToImage.FromHwcRgba(rgb, result.Alpha, width, height);
+        }
         return RgbToImage.FromHwcRgb(rgb, width, height);
     }
 
@@ -1679,10 +1685,11 @@ public class HartsyInferenceBackend : AbstractT2IBackend
             Qwen = ModelPath(input.Get(T2IParamTypes.QwenModel)),
             Llama = ModelPath(input.Get(T2IParamTypes.LLaMAModel)),
             Gemma = ModelPath(input.Get(T2IParamTypes.GemmaModel)),
+            Ling = ModelPath(input.Get(T2IParamTypes.LingModel)),
         };
         bool any = overrides.Vae is not null || overrides.T5Xxl is not null || overrides.ClipL is not null
             || overrides.ClipG is not null || overrides.ClipVision is not null || overrides.Qwen is not null
-            || overrides.Llama is not null || overrides.Gemma is not null;
+            || overrides.Llama is not null || overrides.Gemma is not null || overrides.Ling is not null;
         return any ? overrides : null;
     }
 
@@ -3089,6 +3096,15 @@ public class HartsyInferenceBackend : AbstractT2IBackend
     {
         if (!ValidateSamplingChoice(input, family))
         {
+            return false;
+        }
+        // The finishing passes this extension runs after the engine returns would replace or resize Ming-Image's output and alpha, so each is refused by name.
+        IReadOnlyList<string> finishing = OvbSkippedPasses(input);
+        if (family.Id == MingImageClassification.EngineFamilyId && finishing.Count > 0)
+        {
+            input.RefusalReasons.Add(
+                $"HartsyInference: {string.Join(", ", finishing)} isn't supported on Ming-Image. Its image and alpha come from the engine and must reach "
+                + "Swarm unchanged. Remove it, or pick another model.");
             return false;
         }
         if (ModelSupport.IsOvb(input.Get(T2IParamTypes.Model)) && !ValidateOvb(input))
