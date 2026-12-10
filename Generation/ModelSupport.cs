@@ -49,6 +49,9 @@ public static class ModelSupport
         ["flux-2"] = new("flux2", Kind.Image),
         ["flux-2-klein-4b"] = new("flux2", Kind.Image),
         ["flux-2-klein-9b"] = new("flux2", Kind.Image),
+        // Ming-Image 0.1 and 0.2 share one compat class and one engine recipe; the 0.2 model class is told apart by the engine's manifest (ModelClassRegistrations).
+        [T2IModelClassSorter.CompatMingImage.ID] = new(MingImageClassification.EngineFamilyId, Kind.Image),
+
         // Iris-Z (extension-registered class; FLUX non-commercial licence) is two variants of the Engine's flux2 recipe, told apart by the weights.
         [ModelClassRegistrations.IrisZCompatClassId] = new("flux2", Kind.Image),
         // Open Vision Banana (extension-registered class; FLUX non-commercial licence): two more variants of the flux2 recipe, named by the class.

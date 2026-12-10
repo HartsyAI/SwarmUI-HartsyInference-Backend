@@ -7,12 +7,36 @@
         <ImplicitUsings>disable</ImplicitUsings>
         <RestoreSources>https://api.nuget.org/v3/index.json</RestoreSources>
     </PropertyGroup>
+    <PropertyGroup>
+        <!-- Same engine switch as the extension project: -p:UseLocalHartsy=true -p:HartsyRepo=<engine worktree>, after building the engine CLI in Release. -->
+        <UseLocalHartsy Condition="'$(UseLocalHartsy)' == ''">false</UseLocalHartsy>
+        <HartsyRepo Condition="'$(HartsyRepo)' == ''">$(MSBuildThisFileDirectory)../../../../HartsyInference</HartsyRepo>
+        <HartsyLocalBin>$(HartsyRepo)/src/HartsyInference.Cli/bin/Release/net8.0</HartsyLocalBin>
+    </PropertyGroup>
     <ItemGroup>
         <PackageReference Include="Microsoft.NET.Test.Sdk" Version="17.11.1" />
         <PackageReference Include="xunit" Version="2.9.2" />
         <PackageReference Include="xunit.runner.visualstudio" Version="2.8.2" />
-        <!-- The engine, for the tests that ask it what it does with the specs and requests the extension builds. Same floating reference and feed as the extension. -->
+    </ItemGroup>
+    <!-- The engine, for the tests that ask it what it does with the specs and requests the extension builds. Same floating reference and feed as the extension. -->
+    <ItemGroup Condition="'$(UseLocalHartsy)' != 'true'">
         <PackageReference Include="HartsyInference" Version="*-*" />
+    </ItemGroup>
+    <ItemGroup Condition="'$(UseLocalHartsy)' == 'true'">
+        <Reference Include="HartsyInference.Engine"><HintPath>$(HartsyLocalBin)/HartsyInference.Engine.dll</HintPath></Reference>
+        <Reference Include="HartsyInference.Core"><HintPath>$(HartsyLocalBin)/HartsyInference.Core.dll</HintPath></Reference>
+        <Reference Include="HartsyInference.ModelAssets"><HintPath>$(HartsyLocalBin)/HartsyInference.ModelAssets.dll</HintPath></Reference>
+        <Reference Include="HartsyInference.LLM"><HintPath>$(HartsyLocalBin)/HartsyInference.LLM.dll</HintPath></Reference>
+        <Reference Include="HartsyInference.Diffusion"><HintPath>$(HartsyLocalBin)/HartsyInference.Diffusion.dll</HintPath></Reference>
+        <Reference Include="HartsyInference.Audio"><HintPath>$(HartsyLocalBin)/HartsyInference.Audio.dll</HintPath></Reference>
+        <Reference Include="HartsyInference.Video"><HintPath>$(HartsyLocalBin)/HartsyInference.Video.dll</HintPath></Reference>
+        <Reference Include="HartsyInference.Vision"><HintPath>$(HartsyLocalBin)/HartsyInference.Vision.dll</HintPath></Reference>
+        <Reference Include="HartsyInference.World"><HintPath>$(HartsyLocalBin)/HartsyInference.World.dll</HintPath></Reference>
+        <Reference Include="HartsyInference.ThreeD"><HintPath>$(HartsyLocalBin)/HartsyInference.ThreeD.dll</HintPath></Reference>
+        <Reference Include="HartsyInference.Cuda"><HintPath>$(HartsyLocalBin)/HartsyInference.Cuda.dll</HintPath></Reference>
+        <Reference Include="HartsyInference.Vulkan"><HintPath>$(HartsyLocalBin)/HartsyInference.Vulkan.dll</HintPath></Reference>
+        <Reference Include="Google.Protobuf"><HintPath>$(HartsyLocalBin)/Google.Protobuf.dll</HintPath></Reference>
+        <Reference Include="Microsoft.ML.Tokenizers"><HintPath>$(HartsyLocalBin)/Microsoft.ML.Tokenizers.dll</HintPath></Reference>
     </ItemGroup>
     <ItemGroup>
         <!-- Only files with no SwarmUI dependency are compiled here, so the tests need no SwarmUI build. -->
@@ -28,6 +52,7 @@
         <Compile Include="..\..\Generation\OvbResolver.cs" Link="OvbResolver.cs" />
         <Compile Include="..\..\Generation\RemoveBackgroundMatters.cs" Link="RemoveBackgroundMatters.cs" />
         <Compile Include="..\..\Generation\KimVocal2Files.cs" Link="KimVocal2Files.cs" />
+        <Compile Include="..\..\Generation\MingImageClassification.cs" Link="MingImageClassification.cs" />
         <!-- Engine types only, no SwarmUI ones. -->
         <Compile Include="..\..\Generation\OvbGenerator.cs" Link="OvbGenerator.cs" />
     </ItemGroup>

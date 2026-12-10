@@ -49,6 +49,12 @@ public static class ModelClassRegistrations
     /// <summary>Iris-Z-big model class ID (FLUX.2 Dev fine-tune).</summary>
     public const string IrisZBigClassId = "iris-z-big";
 
+    /// <summary>Ming-Image 0.2 model class ID. Core registers it with a detector that never matches, so this extension claims it (see <see cref="RegisterMing02"/>).</summary>
+    public const string MingImage02ModelClassId = "ming-image-0.2";
+
+    /// <summary>Core's Ming-Image model class, whose detector matches the tensor keys 0.1 and 0.2 share.</summary>
+    private const string CoreMingImageModelClassId = "ming-image";
+
 
     /// <summary>Registers every extension-owned model class. Call once, at pre-init, and only for classes core does not define: <c>T2IModelClassSorter.Register</c> and <c>RegisterCompat</c> use <c>Dictionary.Add</c>, so re-registering an ID throws.</summary>
     public static void RegisterAll()
@@ -63,6 +69,7 @@ public static class ModelClassRegistrations
         RegisterFLite();
         RegisterIrisZ();
         RegisterOpenVisionBanana();
+        RegisterMing02();
         // Core registers Qwen-Image 2.1 (compat, model and VAE classes) and Mage-Flow (compat and model classes), so nothing is added here.
     }
 
@@ -146,6 +153,30 @@ public static class ModelClassRegistrations
             StandardHeight = 480,
             IsThisModelOfClass = (model, header) => LongCatVideoResolver.IsDitFile(model?.RawFilePath),
         });
+    }
+
+    /// <summary>Ming-Image 0.2. Core's Ming class matches any Ming-Image transformer by tensor keys, and 0.1 and 0.2 have the same keys, so a 0.2 file would
+    /// be classed 0.1. The core class is made to step aside for a file the engine identifies as 0.2 (<see cref="MingImageClassification.IsIdentified02File"/>),
+    /// and core's own 0.2 class, which never matched, claims exactly those files. An unidentified file keeps core's class, and the engine then refuses it
+    /// by name when generated. A file scanned before this ran keeps its cached class until the user presses Reset Model Metadata.</summary>
+    private static void RegisterMing02()
+    {
+        if (!T2IModelClassSorter.ModelClasses.TryGetValue(CoreMingImageModelClassId, out T2IModelClass core))
+        {
+            return;
+        }
+        Func<T2IModel, JObject, bool> coreDetector = core.IsThisModelOfClass;
+        T2IModelClassSorter.ModelClasses[CoreMingImageModelClassId] = core with
+        {
+            IsThisModelOfClass = (model, header) => coreDetector(model, header) && !MingImageClassification.IsIdentified02File(model?.RawFilePath),
+        };
+        if (T2IModelClassSorter.ModelClasses.TryGetValue(MingImage02ModelClassId, out T2IModelClass zeroTwo))
+        {
+            T2IModelClassSorter.ModelClasses[MingImage02ModelClassId] = zeroTwo with
+            {
+                IsThisModelOfClass = (model, header) => coreDetector(model, header) && MingImageClassification.IsIdentified02File(model?.RawFilePath),
+            };
+        }
     }
 
     /// <summary>The core class whose detector claims the MovieRoll DiT's keys (it is HunyuanVideo-1.5's DiT and core classes it as Hunyuan Image).</summary>

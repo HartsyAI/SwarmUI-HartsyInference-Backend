@@ -57,6 +57,16 @@ Details of the added folder:
 
 With its default settings SwarmUI hashes the selected `.safetensors` file on first use and writes the hash into its header (`Metadata > ImageMetadataIncludeModelHash`). That reads and rewrites `kv_refiner.safetensors`, or the whole 28.6 GB `dit.safetensors` for L, and changes its sha256 from the catalog's; the weights still load. To keep the files as downloaded, turn on `Metadata > EditMetadataWriteJSON` before the first run (SwarmUI then writes the metadata to a `.swarm.json` beside the file), or turn off `ImageMetadataIncludeModelHash`. Do not make the files read-only instead: SwarmUI does not catch the failed write, so the generation fails.
 
+## Ming-Image 0.2 Design
+
+Ming-Image 0.2 Design (text to image, RGBA output) is a diffusion model plus a Ling text encoder and a VAE.
+
+- **The transformer** goes in `Stable-Diffusion` (or `diffusion_models`, which SwarmUI also scans). Use the Comfy-Org int8 ConvRot file, `ming_image_0.2_design_int8_convrot.safetensors`, or the bf16 file of the same release. The backend classes a file as Ming-Image 0.2 only when the engine recognises its SHA-256. A file name such as `ming_image_0.2_...` does not count. A file the engine does not recognise is listed as Ming-Image 0.1, and generating it is refused by name.
+- **The Ling text encoder** goes in `text_encoders`. Pick it in the Generate tab under **Ling Model**. If you leave it empty, the engine uses its own copy, `text_encoders/Ming-Image/ming_image_0.2_ling_mini_2.0_int8_convrot.safetensors`, and downloads it on the first generation if it is missing (about 19.5 GB).
+- **The VAE** goes in `VAE`. The engine uses its own VAE, `VAE/ming_image_vae_bf16.safetensors`, and downloads it if it is missing. Choosing a VAE in SwarmUI is refused: the package's own VAE is used.
+
+Ming-Image 0.2 Design generates text to image only. LoRAs, ControlNet, Init Image, inpainting, a refiner, the restore, SeedVR, upscale and Remove Background passes, a negative prompt and a VAE override are refused by name.
+
 ## Companion files
 
 Some models need a text encoder or VAE in addition to the checkpoint. Check the model's page for the files it needs. Place each file in its matching folder above, then choose it in the Generate tab when SwarmUI asks for it.
