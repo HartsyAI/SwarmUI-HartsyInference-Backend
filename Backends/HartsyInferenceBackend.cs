@@ -1521,7 +1521,7 @@ public class HartsyInferenceBackend : AbstractT2IBackend
     /// <summary>Runs a music generation. The Engine returns an encoded WAV, carried as an <see cref="Image"/> keyed by <see cref="MediaType.AudioWav"/>.</summary>
     private async Task<Image> GenerateMusic(ModelSpec spec, T2IParamInput input, IProgress<StepPreview> progress, CancellationToken cancel)
     {
-        MusicRequest request = BuildMusicRequest(input);
+        MusicRequest request = LimitMusicDuration(BuildMusicRequest(input), spec, input);
         AudioResult result = await _engine.Music.GenerateAsync(spec, request, progress, cancel);
         HartsyLogs.Verbose($"Music: {result.DurationSeconds:0.0}s @ {result.SampleRate} Hz ({result.Format}).");
         foreach (KeyValuePair<string, string> meta in result.Meta)
@@ -1529,6 +1529,22 @@ public class HartsyInferenceBackend : AbstractT2IBackend
             input.ExtraMeta[$"hartsy_{meta.Key}"] = meta.Value;
         }
         return new Image(result.Data, MediaType.AudioWav);
+    }
+
+    /// <summary>Caps the music length at what the model renders, so a slider value past the limit is shortened instead of refused by the engine.</summary>
+    /// <remarks>The Generate tab shows nothing for a status frame (core reads <c>gen_progress</c> only for its percent and preview) and a finished take has no toast.
+    /// The note therefore goes to the log and to the <c>parser_warnings</c> metadata entry, which the metadata panel draws as its own red row.
+    /// It is set before the take is returned, because the metadata is captured as the output is taken.</remarks>
+    private static MusicRequest LimitMusicDuration(MusicRequest request, ModelSpec spec, T2IParamInput input)
+    {
+        bool aceStepV1 = spec.Variant == ModelClassRegistrations.AceStepV1ClassId;
+        MusicDurationLimit.Result limited = MusicDurationLimit.Apply(spec.Requested, spec.Catalog?.DisplayName ?? spec.Requested, request.Duration, aceStepV1);
+        if (limited.Note.Length > 0)
+        {
+            HartsyLogs.Warning(limited.Note);
+            MusicDurationLimit.AddWarning(input.ExtraMeta, limited.Note);
+        }
+        return request with { Duration = limited.Seconds };
     }
 
     /// <summary>Bridges the Engine's <see cref="StepPreview"/> ticks onto Swarm's <c>takeOutput</c> progress contract, and logs a progress bar at each 5% step.</summary>
