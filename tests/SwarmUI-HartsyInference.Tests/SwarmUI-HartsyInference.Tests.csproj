@@ -53,6 +53,8 @@
         <Compile Include="..\..\Generation\RemoveBackgroundMatters.cs" Link="RemoveBackgroundMatters.cs" />
         <Compile Include="..\..\Generation\KimVocal2Files.cs" Link="KimVocal2Files.cs" />
         <Compile Include="..\..\Generation\MingImageClassification.cs" Link="MingImageClassification.cs" />
+        <!-- Engine recipe types only, no SwarmUI ones. -->
+        <Compile Include="..\..\Generation\MusicDurationLimit.cs" Link="MusicDurationLimit.cs" />
         <!-- Engine types only, no SwarmUI ones. -->
         <Compile Include="..\..\Generation\OvbGenerator.cs" Link="OvbGenerator.cs" />
     </ItemGroup>
