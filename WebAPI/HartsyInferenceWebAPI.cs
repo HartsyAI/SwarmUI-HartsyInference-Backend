@@ -250,7 +250,7 @@ public static class HartsyInferenceWebAPI
                 ModelSupport.Kind.Video => ModelSupport.SupportedVideoFeatures(model).ToString(),
                 _ => "None",
             }),
-            ["bernini"] = recipe?.FamilyId == "bernini-r" || recipe?.VariantId == "bernini-r",
+            ["bernini"] = BerniniEdits.Run is not null && (recipe?.FamilyId == "bernini-r" || recipe?.VariantId == "bernini-r"),
             ["variant"] = recipe?.VariantId,
             ["variant_source"] = recipe?.VariantSource?.ToString().ToLowerInvariant(),
             // The backend's own Open Vision Banana rule, so the gen page shows the task params exactly where the backend runs them.

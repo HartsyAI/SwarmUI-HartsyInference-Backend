@@ -1349,8 +1349,12 @@ public class HartsyInferenceBackend : AbstractT2IBackend
             {
                 throw new SwarmUserErrorException("Bernini range edits require H.264 MP4 and restore disabled.");
             }
-            VideoEditRange range = new(input.Get(HartsyInference.EditStartParam, 0d), end, input.Get(HartsyInference.PreserveEditAudioParam, true));
-            VideoClip edited = await _engine.Video.EditAsync(spec, request, range, progress, cancel);
+            if (BerniniEdits.Run is null)
+            {
+                throw new SwarmUserErrorException("Update HartsyInference to 2.0.0-alpha.502 or later for video range editing.");
+            }
+            VideoClip edited = await BerniniEdits.Run(_engine.Video, spec, request, input.Get(HartsyInference.EditStartParam, 0d),
+                end, input.Get(HartsyInference.PreserveEditAudioParam, true), progress, cancel);
             return new Image(edited.Data, MediaType.VideoMp4);
         }
         bool wantsAudio = input.Get(T2IParamTypes.VideoAudioInput) is not null || IsLongCatAvatar(input);
