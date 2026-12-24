@@ -41,6 +41,9 @@ public static class HartsyInferencePermissions
 /// <summary>Entry point. Registers the backend type, parameters, feature flags and HTTP routes.</summary>
 public class HartsyInference : Extension
 {
+    public static T2IRegisteredParam<double> EditStartParam, EditEndParam;
+    public static T2IRegisteredParam<bool> PreserveEditAudioParam;
+
     // Wan-Animate conditioning inputs. Model-gated: hartsy_wan_animate is granted only for Animate checkpoints.
     public static T2IParamGroup WanAnimateParamGroup;
 
@@ -370,6 +373,19 @@ public class HartsyInference : Extension
             Description: "MiniMax-H3 long-form generation: output longer than one pass, produced as successive "
                 + "segments that each hold the previous segment's tail fixed while denoising only their own new "
                 + "frames.");
+
+        T2IParamGroup bernini = new("Bernini Video Edit", Toggles: true, Open: false,
+            Description: "Attach the source video to the prompt first, followed by optional reference images or clips. Only the selected interval changes. The complete MP4 appears in the output preview.");
+        const string editFeature = "hartsyinference,hartsy_bernini";
+        EditStartParam = T2IParamTypes.Register<double>(new(
+            "Edit Start Seconds", "First time to edit on the source timeline, in seconds.",
+            "0", Min: 0, Max: 86400, Step: 0.001, Group: bernini, FeatureFlag: editFeature));
+        EditEndParam = T2IParamTypes.Register<double>(new(
+            "Edit End Seconds", "First time to leave unchanged. Set enough video frames for this interval at the selected FPS.",
+            "1", Min: 0.001, Max: 86400, Step: 0.001, Group: bernini, FeatureFlag: editFeature));
+        PreserveEditAudioParam = T2IParamTypes.Register<bool>(new(
+            "Preserve Edit Audio", "Copy the source audio track to the output MP4. Turn off to export a silent clip.",
+            "true", Group: bernini, FeatureFlag: editFeature));
 
         LongCatAvatarParamGroup = new("LongCat Avatar", Toggles: true, Open: false,
             Description: "LongCat-Video-Avatar clip length. Off, the clip follows the driving speech: one 93-frame segment (3.72 s) for "
