@@ -119,6 +119,9 @@ the engine's recipe catalog (`RecipeCatalog.Describe`, the same catalog `IInfere
 (frames, fps) as placeholder text on the toggleable params. It never writes them into a field: the engine applies
 these values itself to any param left untoggled. Nothing is computed here, and the route is read-only.
 
+When Swarm restores or selects a hosted model under `API Models/`, the gen page skips both local feature and
+recipe lookups. It clears the previous checkpoint's placeholders and leaves provider controls to API-Backends.
+
 | | |
 |---|---|
 | Method | POST |
