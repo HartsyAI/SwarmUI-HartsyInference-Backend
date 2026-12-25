@@ -27,6 +27,8 @@ public static class MingImageClassification
     {
         if (string.IsNullOrEmpty(path) || !File.Exists(path))
         {
+            // A relative or unresolved model path lands here: the resolver never runs, so the class falls back to core's 0.1.
+            HartsyLogs.WarnOnce($"ming-classify-missing:{path}", $"Ming-Image classification: '{path}' does not resolve to a file from the SwarmUI working directory; the 0.2 class is skipped.");
             return false;
         }
         FileInfo info = new(path);
@@ -41,11 +43,16 @@ public static class MingImageClassification
         {
             MingImagePackage package = MingImagePackageResolver.ResolveAsync(new MingImageRequest(path)).GetAwaiter().GetResult();
             identified = IsIdentified02(package);
+            if (!identified)
+            {
+                HartsyLogs.WarnOnce($"ming-classify:{path}", $"Ming-Image classification: '{path}' is {package.Release}, not 0.2 ({package.Evidence}).");
+            }
         }
-        catch (MingImagePackageException)
+        catch (MingImagePackageException ex)
         {
             // Not a Ming-Image file the engine identifies (an unknown build, or a header that is not Ming-Image).
             identified = false;
+            HartsyLogs.WarnOnce($"ming-classify:{path}", $"Ming-Image classification: '{path}' is not an identified Ming-Image file: {ex.Message}");
         }
         _verdicts[path] = (info.Length, stamp, identified);
         return identified;
