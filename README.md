@@ -48,6 +48,8 @@ Support depends on the model family and, for some controls, on the specific chec
 
 Editing and restoration tools appear when the selected model supports them:
 
+- **Bernini Video Edit** appears for a resolved Bernini-R model. Attach the source MP4 or WebM to the prompt first, then any reference pictures or additional clips. Enable the group, scrub the muted preview and use **Set start** and **Set end**. The end time is excluded. Choose enough frames to cover the interval at the chosen FPS. Generate returns a complete H.264 MP4 in the usual preview. Turn off **Preserve Edit Audio** for silent output or if the original audio cannot be copied to MP4.
+  - Use an unrotated 8-bit YUV 4:2:0 source with even dimensions, starting at zero. Lossless output can be large. Leave trim, restore, boomerang, init and driving inputs off. This requires an engine build with `IVideoService.EditAsync` and FFmpeg with libx264 and ffprobe.
 - **Image to image:** start from an existing image and control how much it changes.
 - **Inpainting:** paint a mask over an area to replace or repair it, with grow, shrink, blur, and crop-to-mask controls.
 - **Refiner:** refine a result with a second supported image model.

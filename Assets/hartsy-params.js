@@ -58,6 +58,10 @@ const HartsyParamConfig = {
             test: (compat, model, features, info) => !!(info && info.ovb),
         },
         {
+            flag: 'hartsy_bernini',
+            test: (compat, model, features, info) => !!info && info.bernini === true,
+        },
+        {
             flag: 'hartsy_wan_animate',
             // Animate shares Wan's compat classes; the engine's variant resolver tells it apart from the weights
             // and metadata. The filename guess only covers the moment before that answer arrives.
@@ -137,7 +141,7 @@ const HartsyModelFeatures = {
         return `${modelName}|${arch}`;
     },
 
-    /** The model's extra answer ({ ovb, longcat_avatar }), or null when not fetched yet. */
+    /** The model's extra answer ({ ovb, longcat_avatar, bernini }), or null when not fetched yet. */
     info(modelName, arch) {
         let key = this.key(modelName, arch);
         return modelName && key in this.infoByModel ? this.infoByModel[key] : null;
@@ -162,7 +166,7 @@ const HartsyModelFeatures = {
                 return;
             }
             this.byModel[key] = data.features;
-            this.infoByModel[key] = { ovb: !!data.ovb, longcat_avatar: !!data.longcat_avatar };
+            this.infoByModel[key] = { ovb: !!data.ovb, longcat_avatar: !!data.longcat_avatar, bernini: !!data.bernini };
             reviseBackendFeatureSet();
         }, 0, () => { delete this.pending[key]; });
     },
@@ -472,6 +476,63 @@ const HartsyCoreGating = {
     },
 };
 
+/** Scrub a separate muted preview of the first prompt video. Swarm keeps ownership of all attachments. */
+const HartsyEditPreview = {
+    observer: null,
+    panel: null,
+    refresh(active) {
+        const area = document.getElementById('alt_prompt_image_area');
+        const start = document.getElementById('input_editstartseconds');
+        const end = document.getElementById('input_editendseconds');
+        this.observer?.disconnect();
+        if (!active || !area || !start || !end) {
+            this.panel?.remove();
+            this.panel = null;
+            return;
+        }
+        if (!this.panel?.isConnected) {
+            const panel = document.createElement('div');
+            panel.className = 'hartsy-edit-preview';
+            const preview = document.createElement('video');
+            preview.controls = true;
+            preview.muted = true;
+            preview.preload = 'metadata';
+            preview.style.width = '100%';
+            preview.style.maxHeight = '15rem';
+            panel.appendChild(preview);
+            for (const [label, field] of [['Set start', start], ['Set end', end]]) {
+                const button = document.createElement('button');
+                button.type = 'button';
+                button.className = 'basic-button';
+                button.textContent = translate(label);
+                button.onclick = () => {
+                    preview.pause();
+                    field.value = preview.currentTime.toFixed(3);
+                    triggerChangeFor(field);
+                };
+                panel.appendChild(button);
+            }
+            (start.closest('.auto-input') || start).before(panel);
+            this.panel = panel;
+        }
+        const preview = this.panel.querySelector('video');
+        const sync = () => {
+            const src = area.querySelector('video.alt-prompt-image')?.src;
+            this.panel.hidden = !src;
+            if (!src) {
+                preview.pause();
+                preview.removeAttribute('src');
+            }
+            else if (preview.src !== src) {
+                preview.src = src;
+            }
+        };
+        this.observer = new MutationObserver(sync);
+        this.observer.observe(area, { childList: true, subtree: true, attributes: true, attributeFilter: ['src'] });
+        sync();
+    },
+};
+
 featureSetChangers.push(() => {
     let hartsyUp = currentBackendFeatureSet.includes('hartsyinference');
     let compat = hartsyUp ? currentModelHelper.curCompatClass : null;
@@ -487,6 +548,7 @@ featureSetChangers.push(() => {
     HartsyCoreGating.apply(compat, !hasAnyComfyBackend(), modelFeatures);
     let modelInfo = hartsyUp ? HartsyModelFeatures.info(currentModelHelper.curModel, currentModelHelper.curArch) : null;
     let active = HartsyParamConfig.activeFlags(currentModelHelper.curCompatClass, currentModelHelper.curModel, modelFeatures, modelInfo);
+    HartsyEditPreview.refresh(active.includes('hartsy_bernini'));
     let inactive = HartsyParamConfig.allFlags.filter(f => !active.includes(f));
     return [active, inactive];
 });

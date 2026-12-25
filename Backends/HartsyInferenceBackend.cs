@@ -271,6 +271,7 @@ public class HartsyInferenceBackend : AbstractT2IBackend
         "hartsy_ovb",
         "hartsy_acestep",
         "hartsy_minimaxmusic",
+        "hartsy_bernini",
         "hartsy_wan_animate",
         "hartsy_audio_ref",
         "hartsy_h3_chain",
@@ -1342,6 +1343,20 @@ public class HartsyInferenceBackend : AbstractT2IBackend
         bool wantsTrim = input.Get(T2IParamTypes.TrimVideoStartFrames, 0) > 0 || input.Get(T2IParamTypes.TrimVideoEndFrames, 0) > 0;
         bool wantsRestore = SeedVrPass.IsActive(input)
             || (input.TryGet(HartsyInference.RestoreModelParam, out string restoreModelCheck) && !string.IsNullOrWhiteSpace(restoreModelCheck));
+        if (input.TryGet(HartsyInference.EditEndParam, out double end))
+        {
+            if (wantsRestore || format != "h264-mp4")
+            {
+                throw new SwarmUserErrorException("Bernini range edits require H.264 MP4 and restore disabled.");
+            }
+            if (BerniniEdits.Run is null)
+            {
+                throw new SwarmUserErrorException("Update HartsyInference to 2.0.0-alpha.502 or later for video range editing.");
+            }
+            VideoClip edited = await BerniniEdits.Run(_engine.Video, spec, request, input.Get(HartsyInference.EditStartParam, 0d),
+                end, input.Get(HartsyInference.PreserveEditAudioParam, true), progress, cancel);
+            return new Image(edited.Data, MediaType.VideoMp4);
+        }
         bool wantsAudio = input.Get(T2IParamTypes.VideoAudioInput) is not null || IsLongCatAvatar(input);
         // No generated soundtrack either: streaming has no AudioTrack, so one would be dropped. Core's HasJointAVLatents names those families.
         bool generatesAudio = input.Get(T2IParamTypes.Model)?.ModelClass?.CompatClass?.HasJointAVLatents == true;
