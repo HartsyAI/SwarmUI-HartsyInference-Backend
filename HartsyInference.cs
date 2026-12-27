@@ -344,6 +344,8 @@ public class HartsyInference : Extension
         ScriptFiles.Add("Assets/hartsy-params.js");
         // Sections, plain labels, guide links and GPU lists for the backend card under Server > Backends.
         ScriptFiles.Add("Assets/hartsy-backend-card.js");
+        ScriptFiles.Add("Assets/hartsy-loxi.js");
+        StyleSheetFiles.Add("Assets/hartsy-loxi.css");
         StyleSheetFiles.Add("Assets/hartsy-backend-card.css");
 
         RegisterParameterRemaps();

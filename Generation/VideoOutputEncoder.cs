@@ -23,6 +23,9 @@ public static class VideoOutputEncoder
     /// <summary>Encodes frames to the requested <c>VideoFormat</c> ("h264-mp4", "h265-mp4", "webm", "prores", "gif", "gif-hd", "webp"). A single frame short-circuits to a plain PNG, matching the Comfy node. Audio is muxed in as a second ffmpeg input when the container can carry it (mp4/mov/webm); other formats ignore it.</summary>
     /// <param name="frames">Interleaved RGB24 bytes, one array per frame, each width*height*3 long.</param>
     public static Image Encode(byte[][] frames, int width, int height, int fps, string format, CancellationToken cancel, AudioTrack audio = null)
+        => EncodeAtRate(frames, width, height, fps.ToString(System.Globalization.CultureInfo.InvariantCulture), format, cancel, audio);
+
+    internal static Image EncodeAtRate(byte[][] frames, int width, int height, string fps, string format, CancellationToken cancel, AudioTrack audio = null)
     {
         if (frames is null || frames.Length == 0)
         {
@@ -56,7 +59,8 @@ public static class VideoOutputEncoder
     /// <para>Shares the ffmpeg setup and cleanup helpers with <see cref="Encode"/>. No frame count is passed to ffmpeg, so duration comes from EOF on stdin. A single frame is not special-cased to PNG, since the count is unknown until the source ends; the only caller streams multi-frame requests (see <c>HartsyInferenceBackend.GenerateVideo</c>).</para></summary>
     public static async Task<Image> EncodeStreamingAsync(IAsyncEnumerable<byte[]> frames, int width, int height, int fps, string format, CancellationToken cancel, AudioTrack audio = null)
     {
-        (Process proc, string tmpFile, string audioTmp, MediaType type) = StartFfmpegEncode(width, height, fps, format, audio, cancel);
+        (Process proc, string tmpFile, string audioTmp, MediaType type) = StartFfmpegEncode(width, height,
+            fps.ToString(System.Globalization.CultureInfo.InvariantCulture), format, audio, cancel);
         HartsyLogs.Debug($"Streaming-encoding {width}x{height}@{fps}fps as '{format}'"
             + (audioTmp is not null ? $" with a {audio.SampleRate} Hz audio track" : "") + " (frame count unknown until EOF)");
         try
@@ -84,7 +88,7 @@ public static class VideoOutputEncoder
 
     /// <summary>Resolves ffmpeg, builds its argv (shared by the buffered and streaming paths), and starts the subprocess with stdin and stderr redirected. The caller writes the frames.</summary>
     private static (Process Proc, string TmpFile, string AudioTmp, MediaType Type) StartFfmpegEncode(
-        int width, int height, int fps, string format, AudioTrack audio, CancellationToken cancel)
+        int width, int height, string fps, string format, AudioTrack audio, CancellationToken cancel)
     {
         string ffmpeg = Utilities.FfmegLocation.Value;
         if (string.IsNullOrWhiteSpace(ffmpeg))

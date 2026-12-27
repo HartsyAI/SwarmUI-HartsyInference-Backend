@@ -25,7 +25,7 @@ namespace Hartsy.Extensions.HartsyInferenceBackend.WebAPI;
 /// <see cref="HartsyInferenceClearCache"/>.</summary>
 /// <remarks>No ComfyUI equivalent: the in-process backend answers "what will this model do?" and "what is resident?"
 /// directly. See docs/08-Web-API-Routes.md.</remarks>
-public static class HartsyInferenceWebAPI
+public static partial class HartsyInferenceWebAPI
 {
     /// <summary>The engine's wire form of a <see cref="ModelDescriptor"/>: camelCase members and enums by name, as its HTTP API writes them.</summary>
     private static readonly JsonSerializerOptions DescriptorJson = new(JsonSerializerDefaults.Web)
@@ -44,6 +44,7 @@ public static class HartsyInferenceWebAPI
         API.RegisterAPICall(HartsyInferenceGetDeviceInfo, false, HartsyInferencePermissions.PermAdminHartsyInference);
         API.RegisterAPICall(HartsyInferenceClearCache, true, HartsyInferencePermissions.PermAdminHartsyInference);
         API.RegisterAPICall(HartsyInferenceListGpus, false, Permissions.ViewBackendsList);
+        API.RegisterAPICall(HartsyInferenceLoxiEdit, true, HartsyInferencePermissions.PermUseHartsyInference);
         API.RegisterAPICall(HartsyInferenceMetricDepth, false, HartsyInferencePermissions.PermUseHartsyInference);
         HartsyLogs.Init("Web API routes registered ('supported-archs', 'probe-model', 'model-features', 'model-defaults', 'image-inputs', 'list-pipelines', 'device-info', 'clear-cache', 'list-gpus', 'metric-depth').");
     }
