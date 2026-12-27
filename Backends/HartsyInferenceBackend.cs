@@ -57,7 +57,7 @@ namespace Hartsy.Extensions.HartsyInferenceBackend.Backends;
 /// <item><b>Map result</b>: Engine pixels/frames/samples back into a SwarmUI <see cref="Image"/>.</item>
 /// </list>
 /// </summary>
-public class HartsyInferenceBackend : AbstractT2IBackend
+public partial class HartsyInferenceBackend : AbstractT2IBackend
 {
     /// <summary>The engine assembly's informational version, so each job's log line names the engine it ran (the package reference floats,
     /// so the version is the only record of which one ran). Read once.</summary>
@@ -71,6 +71,9 @@ public class HartsyInferenceBackend : AbstractT2IBackend
         [ConfigComment("Which hardware runs this backend. Auto picks the best one this machine supports.\nOnly choices that work on this machine are listed. After you change a GPU or driver, restart SwarmUI to refresh the list.")]
         [SettingsOptions(Impl = typeof(ComputeBackendOptions))]
         public string ComputeBackend = "auto";
+
+        [ConfigComment("Local Loxi-Edit snapshot directory for offline character replacement. Leave blank to disable the editor. Requires FFmpeg and ffprobe.")]
+        public string LoxiEditDirectory = "";
 
         [ConfigComment("Which GPU this backend runs on.\nTo use more than one GPU, add one backend per GPU.\nNot used when Compute Backend is CPU.")]
         [SettingsOptions(Impl = typeof(GpuChoices.MainGpuOptions))]
@@ -281,7 +284,7 @@ public class HartsyInferenceBackend : AbstractT2IBackend
         "hartsy_reference_size",
     ];
 
-    public override IEnumerable<string> SupportedFeatures => DeclaredFeatures;
+    public override IEnumerable<string> SupportedFeatures => HasLoxi ? DeclaredFeatures.Append("hartsy_loxi") : DeclaredFeatures;
 
     /// <summary>Bridges HartsyInference's logger into Swarm's log, so engine diagnostics (such as the OOM probe) reach the main log file. Idempotent.</summary>
     private static int _loggerWired = 0;

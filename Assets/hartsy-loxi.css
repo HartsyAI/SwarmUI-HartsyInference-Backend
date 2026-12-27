@@ -1,0 +1,49 @@
+.hartsy-loxi {
+    padding: 0.8rem;
+    max-width: 54rem;
+    margin: auto;
+}
+.hartsy-loxi-pair, .hartsy-loxi-controls {
+    display: grid;
+    gap: 0.75rem;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 14rem), 1fr));
+    margin-bottom: 0.8rem;
+}
+.hartsy-loxi label, .hartsy-loxi input, .hartsy-loxi select {
+    display: block;
+    min-width: 0;
+    width: 100%;
+    box-sizing: border-box;
+}
+.hartsy-loxi input, .hartsy-loxi select {
+    margin-top: 0.35rem;
+    padding: 0.25rem;
+}
+.hartsy-loxi img, .hartsy-loxi video {
+    width: 100%;
+    max-height: min(26vh, 17rem);
+    object-fit: contain;
+    margin-top: 0.5rem;
+}
+.hartsy-loxi-result {
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+}
+.hartsy-loxi-result a {
+    align-self: flex-start;
+    font-weight: 600;
+    padding: 0.45rem 0;
+}
+.hartsy-loxi button:disabled {
+    cursor: wait;
+}
+.hartsy-loxi output {
+    display: block;
+    margin: 0.65rem 0;
+    overflow-wrap: anywhere;
+}
+.hartsy-loxi [hidden] {
+    display: none;
+}
