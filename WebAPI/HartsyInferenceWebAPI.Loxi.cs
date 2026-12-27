@@ -25,9 +25,9 @@ public static partial class HartsyInferenceWebAPI
         {
             return Error("Image generation permission is required.");
         }
-        SiBackend backend = EnumerateBackends().Select(b => b.backend)
-            .FirstOrDefault(b => b.Status == BackendStatus.RUNNING && b.HasLoxi);
-        if (backend is null)
+        SiBackend[] backends = EnumerateBackends().Select(b => b.backend)
+            .Where(b => b.Status == BackendStatus.RUNNING && b.HasLoxi).ToArray();
+        if (backends.Length == 0)
         {
             return Error("No running Hartsy backend has Loxi configured.");
         }
@@ -64,12 +64,21 @@ public static partial class HartsyInferenceWebAPI
         Stopwatch clock = Stopwatch.StartNew();
         try
         {
-            (Image output, LoxiEditResult result) = await backend.RunLoxi(request, stop.Token);
-            return new JObject
+            foreach (SiBackend backend in backends)
             {
-                ["success"] = true, ["video"] = output.AsDataString(), ["frames"] = result.Frames,
-                ["fps"] = result.Fps, ["seed"] = result.Seed, ["elapsed_seconds"] = Math.Round(clock.Elapsed.TotalSeconds, 2),
-            };
+                // Only a failed reservation may fall through. Never replay work after generation starts.
+                if (await backend.TryRunLoxiAsync(request, stop.Token) is not { } completed)
+                {
+                    continue;
+                }
+                (Image output, LoxiEditResult result) = completed;
+                return new JObject
+                {
+                    ["success"] = true, ["video"] = output.AsDataString(), ["frames"] = result.Frames,
+                    ["fps"] = result.Fps, ["seed"] = result.Seed, ["elapsed_seconds"] = Math.Round(clock.Elapsed.TotalSeconds, 2),
+                };
+            }
+            return Error("All configured Loxi backends are busy. Wait for a generation to finish.");
         }
         catch (OperationCanceledException)
         {

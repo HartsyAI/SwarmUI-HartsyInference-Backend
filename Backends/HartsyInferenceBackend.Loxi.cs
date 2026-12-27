@@ -11,17 +11,17 @@ public partial class HartsyInferenceBackend
 {
     internal bool HasLoxi => !string.IsNullOrWhiteSpace(Settings?.LoxiEditDirectory);
 
-    internal async Task<(Image Video, LoxiEditResult Result)> RunLoxi(VideoRequest request, CancellationToken cancel)
+    internal async Task<(Image Video, LoxiEditResult Result)?> TryRunLoxiAsync(VideoRequest request, CancellationToken cancel)
     {
         if (!await _genLock.WaitAsync(0, cancel))
         {
-            throw new SwarmReadableErrorException("This Hartsy backend is busy. Wait for the current generation to finish.");
+            return null;
         }
         try
         {
             if (_engine is null || !HasLoxi)
             {
-                throw new SwarmReadableErrorException("The Loxi backend is no longer available.");
+                return null;
             }
             string ffmpeg = Utilities.FfmegLocation.Value;
             if (string.IsNullOrWhiteSpace(ffmpeg))
