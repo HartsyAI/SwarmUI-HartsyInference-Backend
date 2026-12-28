@@ -25,10 +25,10 @@ public partial class HartsyInferenceBackend
             {
                 return null;
             }
-            string ffmpeg = Utilities.FfmegLocation.Value;
+            string ffmpeg = VideoTools.ResolveFfmpeg(Utilities.FfmegLocation);
             if (string.IsNullOrWhiteSpace(ffmpeg))
             {
-                throw new SwarmReadableErrorException("PixRenderer requires FFmpeg and ffprobe.");
+                throw new SwarmReadableErrorException("PixRenderer requires FFmpeg and ffprobe. Configure paths.ffmpegDir or the server PATH and restart Swarm.");
             }
             const int width = PixRendererPreview.Width, height = PixRendererPreview.Height;
             FfmpegProcessDecoder decoder = new(ffmpeg);

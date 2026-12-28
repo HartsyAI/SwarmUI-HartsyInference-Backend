@@ -23,10 +23,10 @@ public partial class HartsyInferenceBackend
             {
                 return null;
             }
-            string ffmpeg = Utilities.FfmegLocation.Value;
+            string ffmpeg = VideoTools.ResolveFfmpeg(Utilities.FfmegLocation);
             if (string.IsNullOrWhiteSpace(ffmpeg))
             {
-                throw new SwarmReadableErrorException("Loxi requires FFmpeg and ffprobe.");
+                throw new SwarmReadableErrorException("Loxi requires FFmpeg and ffprobe. Configure paths.ffmpegDir or the server PATH and restart Swarm.");
             }
             string directory = Path.GetFullPath(Settings.LoxiEditDirectory);
             string scratch = Path.Combine(Path.GetTempPath(), "hartsy-loxi");
