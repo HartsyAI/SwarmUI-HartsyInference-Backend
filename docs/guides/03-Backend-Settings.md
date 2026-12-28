@@ -1,8 +1,9 @@
 # Backend Settings
 
-The HartsyInference backend card has three sections:
+The HartsyInference backend card has four sections.
 
 - **Basics**: the settings most people check. The defaults suit most setups.
+- **Memory limits** lets you restrict GPU choices, offload and available memory.
 - **Multi-GPU**: puts parts of one generation on a second NVIDIA GPU. It stays folded unless you use it.
 - **Advanced**: queueing, engine updates, and the kernel folder. It stays folded unless you change something there.
 
@@ -38,6 +39,8 @@ The list names each GPU and its memory. It changes to match Compute Backend.
 
 A saved value the list does not offer, such as a GPU you removed, shows as `(saved value)` and stays until you pick something else.
 
+When editing `Backends.fds`, put the backend kind in `ComputeBackend` and the GPU number in `GPU_ID`. For example, use `cuda` and `1` in their separate fields. Legacy comma-separated `GPU_ID` lists still select the first GPU. A secondary GPU field takes one number or stays blank. Invalid numbers stop startup and the log names the field to fix.
+
 To run generations on several GPUs at once, add one backend per GPU and pick a different GPU on each. See the [multi-GPU guide](05-Multi-GPU.md).
 
 ### VRAM Mode
@@ -61,6 +64,22 @@ Older saved values still work: `on` acts as Aggressive, and `off` acts as Perfor
 ### Previews
 
 Shows a preview image while a generation runs. Some models only move the progress bar. Turn it off to save a little time.
+
+## Memory limits
+
+Leave these fields at their defaults for Auto. They apply to this backend’s previews and requests. The engine checks the settings against the selected model, device and placement.
+
+- **Allowed GPUs** accepts a comma-separated list such as `cuda:0,cuda:1` or `vulkan:0`. Include the primary and every secondary GPU. With **Compute Backend** and **GPU** both on Auto, the backend tries the list in order. For example, `cuda:1,cuda:0` tries CUDA GPU 1 first. To pin CUDA GPU 0, choose **CUDA** in Basics, select GPU 0 and include `cuda:0` in the list. An explicit secondary can conflict with Auto if the backend picks a different primary than you expected.
+- **Allow multiple GPUs** permits supported secondary placements. Turning it off keeps your choices and shows a warning in **Multi-GPU** if you assigned another GPU. Set those choices to **None** for a single GPU, or turn **Allow multiple GPUs** back on to use them.
+- **Allow CPU offload** permits weight staging in host RAM for GPU workloads. The Compute Backend setting still determines where inference runs.
+- **Allow storage offload** permits file-backed weights where supported. Turning it off increases the RAM requirement for mapped files.
+- **VRAM limit** and **RAM limit** cap eligible memory. **VRAM reserve** and **RAM reserve** leave room for other applications. **Pinned RAM limit** applies to page-locked transfer buffers. Enter bytes or values such as `512MiB` or `10GiB`. Blank means Auto.
+
+A limit of zero is an explicit limit. The engine may refuse a job when the selected loader cannot enforce a hard budget. These permissions do not enable unsupported placements.
+
+PixRenderer and Loxi previews and learned ControlNet preprocessors (including FLUX.1 Depth) run directly on the selected backend. They accept **Allowed GPUs** and can run with **Allow multiple GPUs** off. They cannot enforce a RAM limit, a positive RAM reserve or disabled storage offload. On GPU they also refuse a VRAM limit, a positive VRAM reserve, a pinned RAM limit or disabled CPU offload. Those GPU settings do not apply to an explicitly selected CPU backend. PixRenderer requires CUDA and stages weights in host RAM. When multiple backends offer a preview tool, Swarm skips incompatible backends before decoding the clip.
+
+For ControlNet you can supply a prepared control map and set **Preprocessor** to **None**. Canny, Tile and Inpaint also skip the learned annotator. The usual memory checks still apply to generation.
 
 ## Multi-GPU
 

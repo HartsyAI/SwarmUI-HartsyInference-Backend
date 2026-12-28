@@ -94,6 +94,33 @@ public partial class HartsyInferenceBackend : AbstractT2IBackend
         [ConfigComment("Show a preview image while a generation runs.\nTurn it off to save a little time.")]
         public bool Previews = true;
 
+        [ConfigComment("Allowed GPUs for this backend, including secondary placements. Enter comma-separated selectors such as cuda:0,cuda:1. Leave blank for no additional restriction.")]
+        public string AllowedDevices = "";
+
+        [ConfigComment("Allow the engine to use multiple GPUs where supported. Turn off to reject secondary placements.")]
+        public bool AllowMultiGpu = true;
+
+        [ConfigComment("Allow supported GPU workloads to stage weights in RAM. Turning this off can prevent large models from running.")]
+        public bool AllowCpuOffload = true;
+
+        [ConfigComment("Allow file-backed weights where supported. If disabled, the engine must account for mapped inputs in RAM.")]
+        public bool AllowStorageOffload = true;
+
+        [ConfigComment("Maximum VRAM available to this backend on each GPU, for example 10GiB. Leave blank for Auto.")]
+        public string VramLimit = "";
+
+        [ConfigComment("VRAM to leave available on each GPU, for example 512MiB. Leave blank for Auto.")]
+        public string VramReserve = "";
+
+        [ConfigComment("Host RAM limit for the model and its work, for example 20GiB. Leave blank for Auto.")]
+        public string RamLimit = "";
+
+        [ConfigComment("Host RAM to leave available, for example 2GiB. Leave blank for Auto.")]
+        public string RamReserve = "";
+
+        [ConfigComment("Limit for page-locked RAM used in transfers, for example 256MiB. Leave blank for Auto.")]
+        public string PinnedRamLimit = "";
+
         [ConfigComment("Runs the text encoder on this GPU instead of the main one, which frees memory there.\nHelps most with large video models. A different GPU model can change results slightly.")]
         [SettingsOptions(Impl = typeof(GpuChoices.SecondGpuOptions))]
         public string TextEncoderGpuId = "";
@@ -250,7 +277,16 @@ public partial class HartsyInferenceBackend : AbstractT2IBackend
 
     /// <summary>The compute kind <see cref="Init"/>'s probe resolved, so device builders do not re-derive it via the cheaper <see cref="BackendFactory.Resolve"/>. Null before Init.</summary>
     /// <remarks>Volatile: <see cref="PreprocessBackend"/> reads it under its own lock while Init writes it unlocked. Init completes before any generation.</remarks>
-    private volatile string _resolvedComputeKind;
+    private volatile string _resolvedComputeSelector;
+    private volatile MemoryPolicy _memoryPolicy;
+
+    private MemoryPolicy ConfiguredMemory() => Settings is null ? null : BackendMemory.Create(
+        Settings.AllowedDevices, Settings.AllowMultiGpu, Settings.AllowCpuOffload, Settings.AllowStorageOffload,
+        Settings.VramLimit, Settings.VramReserve, Settings.RamLimit, Settings.RamReserve, Settings.PinnedRamLimit);
+
+    /// <summary>Check before routing a direct preview and again while holding its generation lock.</summary>
+    internal string DirectPreviewRestriction => BackendMemory.DirectModelRestriction(
+        _resolvedComputeSelector is null ? ConfiguredMemory() : _memoryPolicy, _engine?.BackendSelector ?? _resolvedComputeSelector ?? "auto");
 
     /// <summary>Every feature flag this backend advertises. Static so the startup self-check in <c>HartsyInference</c> can compare it with our registered params' flags.</summary>
     /// <remarks><see cref="T2IEngine"/> refuses any job whose required flags this set does not cover (unless listed in <c>T2IEngine.DisregardedFeatureFlags</c>).
@@ -341,9 +377,13 @@ public partial class HartsyInferenceBackend : AbstractT2IBackend
         }
         try
         {
-            string requested = Settings?.ComputeBackend?.ToLowerInvariant() ?? "auto";
-            int? deviceOrdinal = MainGpuOrdinal(requested);
+            (string requested, int? deviceOrdinal) = BackendMemory.PrimaryChoice(Settings?.ComputeBackend, Settings?.GPU_ID);
+            int? encoderOrdinal = BackendMemory.SecondaryOrdinal(nameof(Settings.TextEncoderGpuId), Settings?.TextEncoderGpuId);
+            int? vaeOrdinal = BackendMemory.SecondaryOrdinal(nameof(Settings.VaeGpuId), Settings?.VaeGpuId);
+            int? cfgOrdinal = BackendMemory.SecondaryOrdinal(nameof(Settings.CfgParallelGpuId), Settings?.CfgParallelGpuId);
+            int? shardOrdinal = BackendMemory.SecondaryOrdinal(nameof(Settings.DitShardGpuId), Settings?.DitShardGpuId);
             VramPolicy? vramPolicy = ParseVramSetting(Settings?.LowVram);
+            MemoryPolicy memory = ConfiguredMemory();
 
             // Kernels live in the extension's output dir. BackendFactory resolves them beside the engine assemblies,
             // so the override is only for operators who moved them.
@@ -355,67 +395,12 @@ public partial class HartsyInferenceBackend : AbstractT2IBackend
             string spvDir = BackendFactory.KernelDir(BackendFactory.SpirvDirName);
             AddLoadStatus($"Kernel paths: PTX={ptxDir} (exists={Directory.Exists(ptxDir)}), SPIR-V={spvDir} (exists={Directory.Exists(spvDir)})");
 
-            // Validate here so a bad device shows ERRORED now, not on the first generation (the engine builds its device lazily).
-            BackendFactory.Validate(BackendFactory.WithOrdinal(requested, deviceOrdinal ?? 0));
-
-            // Optional split placement: text encoders on their own GPU. Validated eagerly like the main device.
-            int? textEncoderOrdinal = ParseGpuId(Settings?.TextEncoderGpuId);
-            PlacementConfig? placement = null;
-            string teSelector = null;
-            if (textEncoderOrdinal.HasValue && textEncoderOrdinal != (deviceOrdinal ?? 0))
+            // Restrict Auto probes first. Eager hardware validation waits for the engine to accept every placement.
+            string allowed = BackendMemory.AllowedSelector(requested, deviceOrdinal ?? 0, memory, BackendFactory.ProbeCuda, BackendFactory.ProbeVulkan);
+            if (allowed is not null)
             {
-                teSelector = BackendFactory.WithOrdinal("cuda", textEncoderOrdinal.Value);
-                BackendFactory.Validate(teSelector);
-                AddLoadStatus($"Text encoders placed on {teSelector} (denoiser stays on GPU {deviceOrdinal ?? 0}).");
-            }
-
-            // Optional split placement: VAE encode/decode on its own GPU. Same eager validation.
-            int? vaeOrdinal = ParseGpuId(Settings?.VaeGpuId);
-            string vaeSelector = null;
-            if (vaeOrdinal.HasValue && vaeOrdinal != (deviceOrdinal ?? 0))
-            {
-                vaeSelector = BackendFactory.WithOrdinal("cuda", vaeOrdinal.Value);
-                BackendFactory.Validate(vaeSelector);
-                AddLoadStatus($"VAE placed on {vaeSelector} (denoiser stays on GPU {deviceOrdinal ?? 0}).");
-            }
-
-            // Optional CFG-branch parallelism: uncond on a second GPU, concurrent with cond on GPU_ID. Validated
-            // eagerly like the main device; a second backend is constructed lazily by the Engine on first use.
-            int? cfgParallelOrdinal = ParseGpuId(Settings?.CfgParallelGpuId);
-            string cfgParallelSelector = null;
-            if (cfgParallelOrdinal.HasValue && cfgParallelOrdinal != (deviceOrdinal ?? 0))
-            {
-                cfgParallelSelector = BackendFactory.WithOrdinal("cuda", cfgParallelOrdinal.Value);
-                BackendFactory.Validate(cfgParallelSelector);
-                AddLoadStatus($"CFG uncond branch placed on {cfgParallelSelector}, concurrent with cond on GPU {deviceOrdinal ?? 0}.");
-            }
-
-            // Optional DiT sharding: the block loop is split across two GPUs to pool VRAM. Exclusive with CfgParallelGpuId;
-            // the Engine rejects a placement with both set, which the outer catch reports as ERRORED.
-            int? ditShardOrdinal = ParseGpuId(Settings?.DitShardGpuId);
-            string ditShardSelector = null;
-            bool enableDitSharding = false;
-            if (ditShardOrdinal.HasValue && ditShardOrdinal != (deviceOrdinal ?? 0))
-            {
-                ditShardSelector = BackendFactory.WithOrdinal("cuda", ditShardOrdinal.Value);
-                BackendFactory.Validate(ditShardSelector);
-                enableDitSharding = true;
-                AddLoadStatus($"DiT sharding enabled: denoiser block loop split across GPU {deviceOrdinal ?? 0} and " +
-                    $"{ditShardSelector} (VRAM pooling, not a latency win).");
-            }
-
-            if (teSelector is not null || vaeSelector is not null || cfgParallelSelector is not null || ditShardSelector is not null)
-            {
-                placement = new PlacementConfig
-                {
-                    TextEncoderDevice = teSelector,
-                    VaeDevice = vaeSelector,
-                    CfgParallelDevice = cfgParallelSelector,
-                    ShardDevices = ditShardSelector is not null
-                        ? new[] { BackendFactory.WithOrdinal(requested, deviceOrdinal ?? 0), ditShardSelector }
-                        : Array.Empty<string>(),
-                    EnableDitSharding = enableDitSharding,
-                };
+                deviceOrdinal = BackendFactory.ParseOrdinal(allowed);
+                requested = BackendFactory.Kind(allowed);
             }
 
             // One ordinal for the probe, the engine and the device-sharing key, so the three cannot silently
@@ -452,14 +437,46 @@ public partial class HartsyInferenceBackend : AbstractT2IBackend
                 HartsyLogs.Error($"Backend #{BackendData?.ID} refusing CPU fallback: {msg}");
                 return;
             }
-            _resolvedComputeKind = resolved;
+            string engineSelector = BackendMemory.EngineSelector(resolved, ordinal, memory, allowed);
+            // Only compare ordinals after Auto has resolved the primary's compute backend.
+            string teSelector = BackendMemory.CudaSecondary(engineSelector, encoderOrdinal);
+            string vaeSelector = BackendMemory.CudaSecondary(engineSelector, vaeOrdinal);
+            string cfgParallelSelector = BackendMemory.CudaSecondary(engineSelector, cfgOrdinal);
+            string ditShardSelector = BackendMemory.CudaSecondary(engineSelector, shardOrdinal);
+            bool enableDitSharding = ditShardSelector is not null;
+            PlacementConfig? placement = null;
+            if (teSelector is not null || vaeSelector is not null || cfgParallelSelector is not null || ditShardSelector is not null)
+            {
+                if (teSelector is not null)
+                    AddLoadStatus($"Text encoders placed on {teSelector} (denoiser stays on GPU {ordinal}).");
+                if (vaeSelector is not null)
+                    AddLoadStatus($"VAE placed on {vaeSelector} (denoiser stays on GPU {ordinal}).");
+                if (cfgParallelSelector is not null)
+                    AddLoadStatus($"CFG uncond branch placed on {cfgParallelSelector}, concurrent with cond on GPU {ordinal}.");
+                if (enableDitSharding)
+                    AddLoadStatus($"DiT sharding enabled: denoiser block loop split across GPU {ordinal} and "
+                        + $"{ditShardSelector} (VRAM pooling, not a latency win).");
+                placement = new PlacementConfig
+                {
+                    TextEncoderDevice = teSelector,
+                    VaeDevice = vaeSelector,
+                    CfgParallelDevice = cfgParallelSelector,
+                    ShardDevices = ditShardSelector is not null
+                        ? new[] { engineSelector, ditShardSelector }
+                        : Array.Empty<string>(),
+                    EnableDitSharding = enableDitSharding,
+                };
+            }
+
+            // Do not carry a standalone annotator device across a new engine selection.
+            DisposePreprocessBackend();
 
             AddLoadStatus($"Constructing HartsyInference.Engine (compute='{requested}' resolved to '{resolved}', device={deviceOrdinal?.ToString() ?? "auto"})...");
-            EngineOptions engineOptions = new EngineOptions { VramPolicy = vramPolicy, Placement = placement };
+            EngineOptions engineOptions = new EngineOptions { VramPolicy = vramPolicy, Placement = placement, Memory = memory };
             // The RESOLVED kind, not the raw setting: BackendFactory.Create would re-resolve 'auto' cheaply and could build a device the probe rejected.
-            _engine = deviceOrdinal.HasValue
-                ? new InferenceEngine(resolved, deviceOrdinal.Value, engineOptions)
-                : new InferenceEngine(resolved, engineOptions);
+            _engine = BackendMemory.CreateEngine(engineSelector, engineOptions, BackendFactory.Validate);
+            _memoryPolicy = memory;
+            _resolvedComputeSelector = engineSelector;
             // Asked, not assumed: a selector with no ordinal lets the engine rank devices, so only this call knows the card.
             // It also builds the backend, so an unusable explicit selector fails here.
             (string Key, string Name) device = EngineDeviceIdentity();
@@ -467,7 +484,8 @@ public partial class HartsyInferenceBackend : AbstractT2IBackend
             HartsyLogs.Info($"Using '{resolved}' compute on {device.Name ?? device.Key ?? "the engine's default device"}.");
             // Everything besides the device that changes what fits: the tier and where the components run.
             string fitSettings = $"vram={Settings?.LowVram?.Trim().ToLowerInvariant()}|te={teSelector}|vae={vaeSelector}"
-                + $"|cfg={cfgParallelSelector}|shard={(enableDitSharding ? ditShardSelector : "")}";
+                + $"|cfg={cfgParallelSelector}|shard={(enableDitSharding ? ditShardSelector : "")}"
+                + BackendMemory.ProfileSuffix(memory);
             RegisterDeviceUsage(resolved, ordinal, device, fitSettings);
 
             // MaxUsages = one live generation + OverQueue waiting slots, as in ComfyUI. OverQueue -1 gives MaxUsages 0 (UI-only).
@@ -636,27 +654,6 @@ public partial class HartsyInferenceBackend : AbstractT2IBackend
         return (unavailable.GetValue(null) as string ?? probeFailure)?.Trim() ?? "no reason reported";
     }
 
-    /// <summary>GPU_ID as the device ordinal for <paramref name="selector"/>'s kind, or null on CPU, which has no device to pick.</summary>
-    /// <remarks>A non-zero ordinal on 'cpu' makes <see cref="BackendFactory.WithOrdinal"/> throw, which would stop the backend over a setting CPU ignores.</remarks>
-    private int? MainGpuOrdinal(string selector) => BackendFactory.Kind(selector) == "cpu" ? null : ParseGpuId(Settings?.GPU_ID);
-
-    /// <summary>Parses GPU_ID into the device ordinal handed to the Engine. Only the first entry of a comma-separated list is used; null lets the Engine choose.</summary>
-    /// <remarks><b>The ordinal is CUDA's, not <c>nvidia-smi</c>'s.</b> CUDA enumerates fastest-first, so on a mixed-GPU host <c>GPU_ID=0</c> may be a different card than <c>nvidia-smi</c> index 0.</remarks>
-    private static int? ParseGpuId(string gpuId)
-    {
-        if (string.IsNullOrWhiteSpace(gpuId))
-        {
-            return null;
-        }
-        string first = gpuId.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).FirstOrDefault() ?? "";
-        if (!int.TryParse(first, out int ordinal) || ordinal < 0)
-        {
-            HartsyLogs.Warning($"GPU_ID='{gpuId}' is not a valid device ordinal; letting the Engine choose.");
-            return null;
-        }
-        return ordinal;
-    }
-
     /// <summary>Maps the backend's VRAM setting to the engine's per-backend policy, so backends on different cards keep their own.</summary>
     /// <remarks>The older <c>auto</c>/<c>on</c>/<c>off</c> spellings still load from a saved <c>Backends.fds</c>: <c>on</c> is Aggressive and <c>off</c> is Performance.
     /// Auto returns null, so the backend inherits the environment's policy.</remarks>
@@ -744,6 +741,11 @@ public partial class HartsyInferenceBackend : AbstractT2IBackend
                 throw new InvalidOperationException($"HartsyInference: {ModelSupport.WhyNotSupported(compat)}");
             }
 
+            if (MemoryRefusal(input, family) is string refusal)
+            {
+                throw new SwarmUserErrorException(refusal);
+            }
+
             string promptPreview = input.Get(T2IParamTypes.Prompt) ?? "";
             if (promptPreview.Length > 80)
             {
@@ -771,7 +773,7 @@ public partial class HartsyInferenceBackend : AbstractT2IBackend
             {
                 outputs = await Dispatch();
             }
-            catch (OutOfVramException first) when (!cancel.IsCancellationRequested)
+            catch (OutOfVramException first) when (BackendMemory.CanRetry(first, cancel))
             {
                 // One retry: a pipeline cached from an earlier, larger model often holds VRAM this request needs, and FreeMemory releases it.
                 // A second failure means the request does not fit.
@@ -784,24 +786,17 @@ public partial class HartsyInferenceBackend : AbstractT2IBackend
                 catch (OutOfVramException second)
                 {
                     // Too big for this card: record it so routing skips this card and any with no more memory, then let Swarm re-route.
-                    if (ModelFitGate.RecordFailure(input, this))
+                    if (BackendMemory.CanRetry(second, cancel) && ModelFitGate.RecordFailure(input, this))
                     {
                         HartsyLogs.Warning($"{second.Message} Redirecting '{model.Name}' to a GPU with more memory.");
                         throw new PleaseRedirectException();
                     }
-                    throw new SwarmReadableErrorException(DescribeVramFailure(second, family));
+                    throw new SwarmReadableErrorException(BackendMemory.DescribeVramFailure(second));
                 }
             }
             catch (OutOfVramException only)
             {
-                throw new SwarmReadableErrorException(DescribeVramFailure(only, family));
-            }
-            catch (OutOfHostMemoryException hostShort)
-            {
-                // The engine refused before loading: the weight copies cannot fit this machine's RAM, so a retry or another GPU cannot help
-                // (the check is against total RAM, not what other models hold). A readable error ends this request only; the backend stays up.
-                HartsyLogs.Warning($"Refused '{model.Name}': {hostShort.Message}");
-                throw new SwarmUserErrorException(HostMemoryFailure.Describe(hostShort.Message, hostShort.RequiredBytes, hostShort.TotalBytes));
+                throw new SwarmReadableErrorException(BackendMemory.DescribeVramFailure(only));
             }
             catch (InvalidOperationException cacheRefused) when (HostMemoryFailure.IsFastFramesHostCacheRefusal(cacheRefused))
             {
@@ -838,6 +833,13 @@ public partial class HartsyInferenceBackend : AbstractT2IBackend
                 idx++;
             }
             HartsyLogs.Debug($"Job batch='{batchId}' complete: {outputs.Length} output(s) in {totalMs}ms.");
+        }
+        catch (OutOfHostMemoryException hostShort)
+        {
+            // The same host checks can fail on the first attempt or during a VRAM retry.
+            HartsyLogs.Warning($"Refused batch '{batchId}': {hostShort.Message}");
+            throw new SwarmUserErrorException(HostMemoryFailure.Describe(hostShort.Message, hostShort.RequiredBytes,
+                hostShort.TotalBytes, hostShort.AvailableBytes));
         }
         catch (OperationCanceledException)
         {
@@ -939,10 +941,27 @@ public partial class HartsyInferenceBackend : AbstractT2IBackend
     private static double? SwarmDefaultOf(T2IParamType param) =>
         double.TryParse(param.Default, NumberStyles.Float, CultureInfo.InvariantCulture, out double value) ? value : null;
 
+    /// <summary>A refiner model owns its own resize. Only a separate pixel enlargement can add
+    /// a SeedVR2 pass. Use the same decision for backend eligibility and generation.</summary>
+    private static (bool Resize, double Factor, string Model) PixelResize(T2IParamInput input)
+    {
+        double upscaleFactor = 1;
+        bool resize = input.Get(T2IParamTypes.RefinerModel) is null
+            && input.TryGet(T2IParamTypes.RefinerUpscale, out upscaleFactor) && Math.Abs(upscaleFactor - 1.0) > 1e-6;
+        string upscaleModel = null;
+        if (resize && upscaleFactor > 1.0)
+        {
+            input.TryGet(ComfyUIBackendExtension.RefinerUpscaleMethod, out string method);
+            upscaleModel = ResolveUpscaleModel(method, upscaleFactor);
+        }
+        return (resize, upscaleFactor, upscaleModel);
+    }
+
     /// <summary>Runs a still-image generation and marshals the Engine's RGB result into a SwarmUI image.</summary>
     private async Task<Image> GenerateImage(ModelSpec spec, T2IParamInput input, ModelSupport.Family family,
         IProgress<StepPreview> progress, CancellationToken cancel)
     {
+        (bool resize, double upscaleFactor, string upscaleModel) = PixelResize(input);
         ImageRequest request = BuildImageRequest(input, family);
         ImageResult result = await _engine.Images.GenerateAsync(spec, request, progress, cancel);
         byte[] rgb = result.Rgb;
@@ -959,10 +978,9 @@ public partial class HartsyInferenceBackend : AbstractT2IBackend
         // Core's Refiner Upscale with no refiner model is a plain enlargement of the finished image (Comfy reads
         // that combination the same way), so it runs here as a Real-ESRGAN or SeedVR2 pixel-space pass. With a
         // refiner model the engine's PostApply hand-off owns the resize instead (BuildRefiner passes Upscale through).
-        if (input.Get(T2IParamTypes.RefinerModel) is null
-            && input.TryGet(T2IParamTypes.RefinerUpscale, out double upscaleFactor) && Math.Abs(upscaleFactor - 1.0) > 1e-6)
+        if (resize)
         {
-            (rgb, width, height) = await UpscaleStill(input, upscaleFactor, rgb, width, height, progress, cancel);
+            (rgb, width, height) = await UpscaleStill(input, upscaleModel, upscaleFactor, rgb, width, height, progress, cancel);
         }
         if (SeedVrPass.IsActive(input))
         {
@@ -1152,15 +1170,13 @@ public partial class HartsyInferenceBackend : AbstractT2IBackend
 
         ModelSpec restoreSpec = await ResolveSeedVrSpec(settings, cancel);
         int chunkFrames = input.TryGet(HartsyInference.RestoreClipFramesParam, out int rcf) ? rcf : 5;
-        RestoreRequest knobs = new()
+        RestoreRequest knobs = CoreSeedVrKnobs(input) with
         {
             TargetWidth = targetWidth,
             TargetHeight = targetHeight,
             Strength = settings.Strength,
             ColorTransfer = settings.ColorTransfer,
             Seed = settings.Seed,
-            Device = RestoreDevice(input, HartsyInference.SeedVrGpuParam),
-            Vram = MapVramOverrides(input),
         };
         if (!still)
         {
@@ -1197,7 +1213,7 @@ public partial class HartsyInferenceBackend : AbstractT2IBackend
 
     /// <summary>Refiner Upscale with no refiner model: enlarges the finished still by <paramref name="factor"/> in pixel space.</summary>
     /// <remarks>The Refiner Upscale Method picks the engine (<see cref="ResolveUpscaleModel"/>). Real-ESRGAN runs model passes then resizes down, while SeedVR2 treats the size as an area target.</remarks>
-    private async Task<(byte[] Rgb, int Width, int Height)> UpscaleStill(T2IParamInput input, double factor, byte[] rgb, int width, int height,
+    private async Task<(byte[] Rgb, int Width, int Height)> UpscaleStill(T2IParamInput input, string model, double factor, byte[] rgb, int width, int height,
         IProgress<StepPreview> progress, CancellationToken cancel)
     {
         int targetWidth = Math.Max(1, (int)Math.Round(width * factor));
@@ -1206,9 +1222,7 @@ public partial class HartsyInferenceBackend : AbstractT2IBackend
         {
             return (RgbToImage.ResizeHwcRgb(rgb, width, height, targetWidth, targetHeight), targetWidth, targetHeight);
         }
-        input.TryGet(ComfyUIBackendExtension.RefinerUpscaleMethod, out string method);
-        string model = ResolveUpscaleModel(method, factor);
-        HartsyLogs.Debug($"Refiner upscale x{factor}: {width}x{height} to {targetWidth}x{targetHeight} via '{model}' (method '{method ?? "default"}').");
+        HartsyLogs.Debug($"Refiner upscale x{factor}: {width}x{height} to {targetWidth}x{targetHeight} via '{model}'.");
         if (model == SeedVr2UpscaleMethod)
         {
             string restoreModel = input.TryGet(HartsyInference.RestoreModelParam, out string picked) && !string.IsNullOrWhiteSpace(picked)
@@ -1326,6 +1340,12 @@ public partial class HartsyInferenceBackend : AbstractT2IBackend
             throw new SwarmReadableErrorException($"HartsyInference: the {label} pass failed: {ex.Message}");
         }
     }
+
+    private static RestoreRequest CoreSeedVrKnobs(T2IParamInput input) => new()
+    {
+        Device = RestoreDevice(input, HartsyInference.SeedVrGpuParam),
+        Vram = MapVramOverrides(input),
+    };
 
     /// <summary>The restore knobs shared by the still and video paths (target size, strength, seed).</summary>
     private static RestoreRequest BuildRestoreKnobs(T2IParamInput input) => new()
@@ -1794,17 +1814,15 @@ public partial class HartsyInferenceBackend : AbstractT2IBackend
         return entries.Count == 0 ? null : new LoraStack { Entries = entries };
     }
 
-    /// <summary>Maps Swarm's ControlNet slots onto the Engine's conditioning list, running the matching annotator over each hint image first.</summary>
-    /// <remarks>Annotation stays host-side: the Engine expects preprocessed hints, and the annotators consume SwarmUI images and fetch weights through Swarm.</remarks>
-    private IReadOnlyList<ControlNetConditioning> BuildControlNets(T2IParamInput input, out List<(int Index, string UnionType)> unionTypes)
+    // Eligibility and execution must consult the same slots, without processing any pixels during routing.
+    private static IEnumerable<(T2IParamTypes.ControlNetParamHolder Holder, T2IModel Model, Image Hint, EngineControlNetMode Mode, bool RawMap)>
+        ControlSlots(T2IParamInput input)
     {
-        unionTypes = [];
         T2IParamTypes.ControlNetParamHolder[] holders = T2IParamTypes.Controlnets;
         if (holders is null)
         {
-            return null;
+            yield break;
         }
-        List<ControlNetConditioning> layers = [];
         for (int slot = 0; slot < holders.Length; slot++)
         {
             T2IParamTypes.ControlNetParamHolder holder = holders[slot];
@@ -1818,23 +1836,27 @@ public partial class HartsyInferenceBackend : AbstractT2IBackend
                 continue;
             }
             Image hint = input.Get(holder.Image) ?? input.Get(T2IParamTypes.InitImage);
+            (EngineControlNetMode mode, bool rawMap) = ControlNetPreprocessing.Resolve(
+                SlotParam(input, ComfyUIBackendExtension.ControlNetUnionTypeParams, slot),
+                SlotParam(input, ComfyUIBackendExtension.ControlNetPreprocessorParams, slot),
+                cnModel.RawFilePath);
+            yield return (holder, cnModel, hint, mode, rawMap);
+        }
+    }
+
+    /// <summary>Maps Swarm's ControlNet slots onto the Engine's conditioning list, running the matching annotator over each hint image first.</summary>
+    /// <remarks>Annotation stays host-side: the Engine expects preprocessed hints, and the annotators consume SwarmUI images and fetch weights through Swarm.</remarks>
+    private IReadOnlyList<ControlNetConditioning> BuildControlNets(T2IParamInput input, out List<(int Index, string UnionType)> unionTypes)
+    {
+        unionTypes = [];
+        List<ControlNetConditioning> layers = [];
+        foreach (var (holder, cnModel, hint, mode, rawMap) in ControlSlots(input))
+        {
             if (hint is null)
             {
                 throw new SwarmUserErrorException(
                     $"HartsyInference: ControlNet '{cnModel.Name}' has no control image. Set the ControlNet Image (or an Init Image).");
             }
-            // SwarmUI's own choices come first, as in its ComfyUI backend: the slot's Union Type (other than auto) and Preprocessor. The file name is
-            // only the fallback, so a union checkpoint whose name has no type in it is no longer always depth. Preprocessor None means the image
-            // already is a control map (a depth render, say) and is passed through as it is.
-            string preprocessor = SlotParam(input, ComfyUIBackendExtension.ControlNetPreprocessorParams, slot);
-            string unionType = SlotParam(input, ComfyUIBackendExtension.ControlNetUnionTypeParams, slot);
-            bool rawMap = preprocessor is not null && preprocessor.Equals("none", StringComparison.OrdinalIgnoreCase);
-            EngineControlNetMode? chosen = unionType is not null && !unionType.Equals("auto", StringComparison.OrdinalIgnoreCase) ? ControlNetPreprocessing.ModeFromWords(unionType) : null;
-            if (chosen is null && preprocessor is not null && !rawMap)
-            {
-                chosen = ControlNetPreprocessing.ModeFromWords(preprocessor);
-            }
-            EngineControlNetMode mode = chosen ?? ControlNetPreprocessing.DetectMode(cnModel.RawFilePath);
             EngineImage annotated;
             if (rawMap)
             {
@@ -2065,9 +2087,7 @@ public partial class HartsyInferenceBackend : AbstractT2IBackend
         {
             string modelPath = input.Get(T2IParamTypes.Model)?.RawFilePath ?? "";
             string modelName = System.IO.Path.GetFileNameWithoutExtension(modelPath).ToLowerInvariant();
-            EngineControlNetMode? toolsMode = modelName.Contains("canny") ? EngineControlNetMode.Canny
-                : modelName.Contains("depth") ? EngineControlNetMode.Depth
-                : null;
+            EngineControlNetMode? toolsMode = ControlNetPreprocessing.FluxToolsMode(modelName);
             if (toolsMode is not null)
             {
                 AddLoadStatus($"FLUX.1 Tools checkpoint detected ('{modelName}') → {toolsMode} preprocessing.");
@@ -2232,7 +2252,7 @@ public partial class HartsyInferenceBackend : AbstractT2IBackend
             AnimateReferenceImageStrength = input.TryGet(HartsyInference.AnimateReferenceStrengthParam, out double animateRefStrength)
                 ? animateRefStrength : null,
             VideoModel = ModelPath(input.Get(T2IParamTypes.VideoModel)),
-            VideoSwapModel = ModelPath(input.Get(T2IParamTypes.VideoSwapModel)),
+            VideoSwapModel = VideoSwapPath(input),
             // Untouched slider = auto: Swarm sends group params whenever the group is open, so the 0.5 default must
             // not override Wan 2.2's official boundary. The engine warps an explicit fraction via the flow shift.
             VideoSwapPercent = input.TryGet(T2IParamTypes.VideoSwapPercent, out double swapPercent) && swapPercent != 0.5
@@ -2530,6 +2550,31 @@ public partial class HartsyInferenceBackend : AbstractT2IBackend
     /// <summary>Image width/height when the request leaves them unset.</summary>
     public const int DefaultImageSize = 1024;
 
+    /// <summary>Use the same positive dimensions and frame overrides as generation, without decoding any media.</summary>
+    internal static VideoRequest VideoFitRequest(T2IParamInput input)
+    {
+        VideoRequest request = new()
+        {
+            Prompt = "",
+            Width = NullableInt(input, T2IParamTypes.Width),
+            Height = NullableInt(input, T2IParamTypes.Height),
+            Frames = ResolveFrames(input),
+        };
+        return IsLongCatAvatar(input) ? BackendMemory.LongCatFitRequest(request, RequestedLongCatFrames(input)) : request;
+    }
+
+    /// <summary>Read the same first-frame dimensions as ToEngineImage, without allocating an RGB copy.</summary>
+    internal static VideoInputGeometry VideoFitInput(T2IParamInput input)
+    {
+        Image image = input.Get(T2IParamTypes.InitImage);
+        if (image is null || image.Type?.MetaType == MediaMetaType.Video)
+        {
+            return null;
+        }
+        (int width, int height) = RgbToImage.GetDimensions(image);
+        return new VideoInputGeometry(width, height, input.Get(T2IParamTypes.VideoResolution, null));
+    }
+
     /// <summary>The geometry and VRAM overrides a generation will run with, for the engine's memory estimate, so routing judges what will actually run.</summary>
     /// <remarks>Frames stay null when the request leaves them to the family; the engine then substitutes the recipe's own.
     /// The estimate takes a concrete size, so a video size the user left unset takes the one the engine's planner resolved (<paramref name="videoPlan"/>).</remarks>
@@ -2538,12 +2583,20 @@ public partial class HartsyInferenceBackend : AbstractT2IBackend
         ArgumentNullException.ThrowIfNull(input);
         ArgumentNullException.ThrowIfNull(family);
         bool video = family.Kind == ModelSupport.Kind.Video;
+        // The engine prices the working segment, even when the user asks for a longer Avatar chain.
+        int? frames = video && IsLongCatAvatar(input) ? videoPlan.Frames : video ? ResolveFrames(input) : 1;
         return new MemoryEstimateRequest(
-            input.Get(T2IParamTypes.Width, video ? videoPlan.Width : DefaultImageSize),
-            input.Get(T2IParamTypes.Height, video ? videoPlan.Height : DefaultImageSize),
-            video ? ResolveFrames(input) : 1,
-            Vram: MapVramOverrides(input));
+            NullableInt(input, T2IParamTypes.Width) ?? (video ? videoPlan.Width : DefaultImageSize),
+            NullableInt(input, T2IParamTypes.Height) ?? (video ? videoPlan.Height : DefaultImageSize),
+            frames,
+            Vram: MapVramOverrides(input))
+        {
+            VideoSwapModel = video ? VideoSwapPath(input) : null,
+            Components = BackendMemory.ForecastComponents(family.Id, () => BuildComponents(input)),
+        };
     }
+
+    private static string VideoSwapPath(T2IParamInput input) => ModelPath(input.Get(T2IParamTypes.VideoSwapModel));
 
     /// <summary>An int param's value, or null when the request didn't set it (so the Engine's family default wins).</summary>
     private static int? NullableInt(T2IParamInput input, T2IRegisteredParam<int> param) =>
@@ -2619,6 +2672,12 @@ public partial class HartsyInferenceBackend : AbstractT2IBackend
     /// <summary>The annotator device: the Engine's backend when one exists (shared caches, no second CUDA context), else a lazily created device we own.</summary>
     private IBackend PreprocessBackend()
     {
+        string resolved = _resolvedComputeSelector;
+        MemoryPolicy memory = resolved is null ? ConfiguredMemory() : _memoryPolicy;
+        if (ControlNetPreprocessing.MemoryRefusal(memory, resolved ?? Settings?.ComputeBackend) is string refusal)
+        {
+            throw new NotSupportedException(refusal);
+        }
         IBackend existing = _preprocessBackend;
         if (existing is not null)
         {
@@ -2638,11 +2697,14 @@ public partial class HartsyInferenceBackend : AbstractT2IBackend
                 {
                     // Prefer Init's probed kind: Create would re-resolve 'auto' cheaply, which is the disagreement Init avoids.
                     // Otherwise the annotator could land on CPU, or on a card the probe rejected.
-                    string selector = _resolvedComputeKind ?? Settings?.ComputeBackend?.ToLowerInvariant() ?? "auto";
-                    int? ordinal = MainGpuOrdinal(selector);
-                    AddLoadStatus($"Creating ControlNet annotator device (compute='{selector}', device={ordinal?.ToString() ?? "auto"})...");
-                    // Create takes only a selector; the ordinal rides as a 'cuda:1' suffix (0 composes back to the bare kind).
-                    _preprocessBackend = BackendFactory.Create(BackendFactory.WithOrdinal(selector, ordinal ?? 0));
+                    string selector = resolved;
+                    if (selector is null)
+                    {
+                        (string requested, int? ordinal) = BackendMemory.PrimaryChoice(Settings?.ComputeBackend, Settings?.GPU_ID);
+                        selector = BackendFactory.WithOrdinal(requested, ordinal ?? 0);
+                    }
+                    AddLoadStatus($"Creating ControlNet annotator device (compute='{selector}')...");
+                    _preprocessBackend = BackendFactory.Create(selector);
                     _ownsPreprocessBackend = true;
                 }
             }
@@ -2681,22 +2743,6 @@ public partial class HartsyInferenceBackend : AbstractT2IBackend
     /// <summary>Same, for the core prompt-box video carrier (<see cref="T2IParamTypes.PromptVideos"/>).</summary>
     private static VideoClip ToVideoClip(VideoFile video) =>
         video is null ? null : new VideoClip { Data = video.RawData, Format = video.Type?.Extension };
-
-    /// <summary>Turns an out-of-VRAM failure into advice a user can act on. The engine's message is quoted verbatim, and only the advice is added here.</summary>
-    /// <remarks>The engine's message is already specific (pre-flight geometry and byte requirement, or the allocation that failed), so it is not re-derived.</remarks>
-    private static string DescribeVramFailure(OutOfVramException ex, ModelSupport.Family family)
-    {
-        string sizes = ex.RequestedBytes > 0
-            ? $" (needed {ex.RequestedBytes / (1024 * 1024)} MB, {ex.AvailableBytes / (1024 * 1024)} MB free)"
-            : "";
-        string lever = family?.Kind == ModelSupport.Kind.Video
-            ? "Lower the frame count or the resolution"
-            : "Lower the resolution or batch size";
-        return $"Out of VRAM on the HartsyInference backend{sizes}. {ex.Message}\n\n"
-            + $"{lever}, or set this backend's DitShardGpuId to a second CUDA ordinal to pool both cards' VRAM, "
-            + "or set LowVram to stream weights instead of keeping them resident. Freeing cached models and "
-            + "retrying once already failed, so this is not a stale-cache problem.";
-    }
 
     /// <summary>Wraps a SwarmUI audio param as the Engine's encoded-audio payload.</summary>
     private static AudioClip ToAudioClip(AudioFile audio) =>
@@ -2782,6 +2828,43 @@ public partial class HartsyInferenceBackend : AbstractT2IBackend
         new(@"<(object|clear|embed)\s*:|<break\s*>",
             System.Text.RegularExpressions.RegexOptions.IgnoreCase | System.Text.RegularExpressions.RegexOptions.Compiled);
 
+    /// <summary>Check the active backend policy even when a forecast failed or was never requested.</summary>
+    internal string MemoryRefusal(T2IParamInput input, ModelSupport.Family family)
+    {
+        ModelSupport.Kind kind = family.Kind;
+        if (kind is not (ModelSupport.Kind.Image or ModelSupport.Kind.Video)) return null;
+        MemoryPolicy policy = _memoryPolicy;
+        if (policy?.CpuOffload == "off" && BackendMemory.OffloadRefusal(policy, MapVramOverrides(input)) is string refusal)
+            return refusal;
+
+        if (kind == ModelSupport.Kind.Image && ControlNetPreprocessing.MemoryRefusal(policy,
+            _resolvedComputeSelector ?? Settings?.ComputeBackend) is string learnedRefusal)
+        {
+            foreach (var slot in ControlSlots(input))
+            {
+                if (slot.Hint is null) break; // BuildControlNets reports the missing input.
+                if (ControlNetPreprocessing.UsesBackend(slot.Mode, slot.RawMap)) return learnedRefusal;
+            }
+            if (family.Id == "flux1" && input.Get(T2IParamTypes.InitImage) is not null)
+            {
+                string name = Path.GetFileNameWithoutExtension(input.Get(T2IParamTypes.Model)?.RawFilePath ?? "");
+                if (ControlNetPreprocessing.FluxToolsMode(name) == EngineControlNetMode.Depth) return learnedRefusal;
+            }
+        }
+
+        // Multi-output image paths skip finishing passes. Only inspect the restore device and
+        // engine policy for a pass this request actually runs.
+        bool upscale = kind == ModelSupport.Kind.Image && PixelResize(input).Model == SeedVr2UpscaleMethod;
+        bool core = SeedVrPass.IsActive(input);
+        input.TryGet(HartsyInference.RestoreModelParam, out string model);
+        if (!core && !upscale && string.IsNullOrWhiteSpace(model)) return null;
+        if (kind == ModelSupport.Kind.Image && (IsIrisZRgbd(input) || IsOvbTask(input))) return null;
+        InferenceEngine engine = _engine;
+        if (engine is null) return "HartsyInference: the backend is unavailable for SeedVR2 restore.";
+        return RestorePreflight.Refusal(engine, core ? CoreSeedVrKnobs(input) : null,
+            model, upscale, () => BuildRestoreKnobs(input));
+    }
+
     public override bool IsValidForThisBackend(T2IParamInput input)
     {
         // Core's SeedVR pass runs after the base generation, so a method this backend cannot run is refused here, before the
@@ -2841,6 +2924,11 @@ public partial class HartsyInferenceBackend : AbstractT2IBackend
         }
         if (family.Kind == ModelSupport.Kind.Image && !ValidateImageFeatures(input, compat, family))
         {
+            return false;
+        }
+        if (MemoryRefusal(input, family) is string refusal)
+        {
+            input.RefusalReasons.Add(refusal);
             return false;
         }
         // Last, after every capability check: memory routing only matters among backends that can run the request.

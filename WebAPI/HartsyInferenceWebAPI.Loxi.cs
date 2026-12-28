@@ -31,6 +31,11 @@ public static partial class HartsyInferenceWebAPI
         {
             return Error("No running Hartsy backend has Loxi configured.");
         }
+        backends = BackendMemory.CompatiblePreviews(backends, b => b.DirectPreviewRestriction, out string restriction);
+        if (restriction is not null)
+        {
+            return Error(BackendMemory.PreviewRefusal("Loxi", restriction));
+        }
         using Session.GenClaim claim = session.Claim(liveGens: 1);
         using CancellationTokenSource stop = CancellationTokenSource.CreateLinkedTokenSource(
             claim.InterruptToken, claim.LocalClaimInterrupt.Token, Program.GlobalProgramCancel);

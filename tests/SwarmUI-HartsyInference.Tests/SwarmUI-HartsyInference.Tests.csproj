@@ -48,6 +48,9 @@
         <Compile Include="..\..\Generation\FastFramesFolders.cs" Link="FastFramesFolders.cs" />
         <Compile Include="..\..\Generation\CompatRouting.cs" Link="CompatRouting.cs" />
         <Compile Include="..\..\Generation\HostMemoryFailure.cs" Link="HostMemoryFailure.cs" />
+        <Compile Include="..\..\Generation\BackendMemory.cs" Link="BackendMemory.cs" />
+        <Compile Include="..\..\Generation\ControlNetPreprocessing.Modes.cs" Link="ControlNetPreprocessing.Modes.cs" />
+        <Compile Include="..\..\Generation\WanFitGeometry.cs" Link="WanFitGeometry.cs" />
         <Compile Include="..\..\Generation\LongCatAvatarLength.cs" Link="LongCatAvatarLength.cs" />
         <Compile Include="..\..\Generation\LongCatAvatarResolver.cs" Link="LongCatAvatarResolver.cs" />
         <Compile Include="..\..\Generation\LongCatVideoResolver.cs" Link="LongCatVideoResolver.cs" />
@@ -55,6 +58,7 @@
         <Compile Include="..\..\Generation\MovieRollResolver.cs" Link="MovieRollResolver.cs" />
         <Compile Include="..\..\Generation\OvbResolver.cs" Link="OvbResolver.cs" />
         <Compile Include="..\..\Generation\RemoveBackgroundMatters.cs" Link="RemoveBackgroundMatters.cs" />
+        <Compile Include="..\..\Generation\RestorePreflight.cs" Link="RestorePreflight.cs" />
         <Compile Include="..\..\Generation\KimVocal2Files.cs" Link="KimVocal2Files.cs" />
         <Compile Include="..\..\Generation\MingImageClassification.cs" Link="MingImageClassification.cs" />
         <!-- Engine recipe types only, no SwarmUI ones. -->
