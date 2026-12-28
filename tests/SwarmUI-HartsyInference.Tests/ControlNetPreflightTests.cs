@@ -30,13 +30,24 @@ public sealed class ControlNetPreflightTests
     [InlineData("auto", "tile", "depth", ControlNetMode.Tile)]
     [InlineData("repaint", null, "depth", ControlNetMode.Inpaint)]
     [InlineData(null, null, "canny", ControlNetMode.Canny)]
-    [InlineData("auto", "custom", "union", null)]
-    public void RawMapsPureFiltersAndUnresolvedHintsDoNotExcludeBackends(
-        string union, string preprocessor, string file, ControlNetMode? expected)
+    public void RawMapsAndPureFiltersDoNotExcludeBackends(
+        string union, string preprocessor, string file, ControlNetMode expected)
     {
         var (mode, rawMap) = ControlNetPreprocessing.Resolve(union, preprocessor, $"depth/{file}.safetensors");
         Assert.Equal(expected, mode);
         Assert.False(ControlNetPreprocessing.UsesBackend(mode, rawMap));
+    }
+
+    [Theory]
+    [InlineData(null, null, true)]
+    [InlineData("auto", "custom", true)]
+    [InlineData(null, "None", false)]
+    public void DefaultDepthRequiresALearnedAnnotatorUnlessTheMapIsPrepared(
+        string union, string preprocessor, bool usesBackend)
+    {
+        var (mode, rawMap) = ControlNetPreprocessing.Resolve(union, preprocessor, "union.safetensors");
+        Assert.Equal(ControlNetMode.Depth, mode);
+        Assert.Equal(usesBackend, ControlNetPreprocessing.UsesBackend(mode, rawMap));
     }
 
     [Fact]
@@ -44,7 +55,6 @@ public sealed class ControlNetPreflightTests
     {
         Assert.Equal(ControlNetMode.Depth, ControlNetPreprocessing.Resolve("depth", "canny", "tile").Mode);
         Assert.Equal(ControlNetMode.Depth, ControlNetPreprocessing.Resolve(null, null, "control-depth.safetensors").Mode);
-        Assert.Null(ControlNetPreprocessing.Resolve(null, null, "union.safetensors").Mode);
         Assert.Equal(ControlNetMode.Depth, ControlNetPreprocessing.DetectMode("union.safetensors"));
     }
 

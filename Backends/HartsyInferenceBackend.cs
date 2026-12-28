@@ -1815,7 +1815,7 @@ public partial class HartsyInferenceBackend : AbstractT2IBackend
     }
 
     // Eligibility and execution must consult the same slots, without processing any pixels during routing.
-    private static IEnumerable<(T2IParamTypes.ControlNetParamHolder Holder, T2IModel Model, Image Hint, EngineControlNetMode? Mode, bool RawMap)>
+    private static IEnumerable<(T2IParamTypes.ControlNetParamHolder Holder, T2IModel Model, Image Hint, EngineControlNetMode Mode, bool RawMap)>
         ControlSlots(T2IParamInput input)
     {
         T2IParamTypes.ControlNetParamHolder[] holders = T2IParamTypes.Controlnets;
@@ -1836,7 +1836,7 @@ public partial class HartsyInferenceBackend : AbstractT2IBackend
                 continue;
             }
             Image hint = input.Get(holder.Image) ?? input.Get(T2IParamTypes.InitImage);
-            (EngineControlNetMode? mode, bool rawMap) = ControlNetPreprocessing.Resolve(
+            (EngineControlNetMode mode, bool rawMap) = ControlNetPreprocessing.Resolve(
                 SlotParam(input, ComfyUIBackendExtension.ControlNetUnionTypeParams, slot),
                 SlotParam(input, ComfyUIBackendExtension.ControlNetPreprocessorParams, slot),
                 cnModel.RawFilePath);
@@ -1850,14 +1850,13 @@ public partial class HartsyInferenceBackend : AbstractT2IBackend
     {
         unionTypes = [];
         List<ControlNetConditioning> layers = [];
-        foreach (var (holder, cnModel, hint, selected, rawMap) in ControlSlots(input))
+        foreach (var (holder, cnModel, hint, mode, rawMap) in ControlSlots(input))
         {
             if (hint is null)
             {
                 throw new SwarmUserErrorException(
                     $"HartsyInference: ControlNet '{cnModel.Name}' has no control image. Set the ControlNet Image (or an Init Image).");
             }
-            EngineControlNetMode mode = selected ?? EngineControlNetMode.Depth;
             EngineImage annotated;
             if (rawMap)
             {

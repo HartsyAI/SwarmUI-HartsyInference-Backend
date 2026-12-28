@@ -30,20 +30,20 @@ public static partial class ControlNetPreprocessing
         return null;
     }
 
-    // Unlike execution, eligibility must not infer a learned model from the default for unknown names.
-    internal static (ControlNetMode? Mode, bool RawMap) Resolve(string unionType, string preprocessor, string filePath)
+    // Resolve the fallback here so eligibility checks the same Depth annotator that execution uses.
+    internal static (ControlNetMode Mode, bool RawMap) Resolve(string unionType, string preprocessor, string filePath)
     {
         bool rawMap = string.Equals(preprocessor, "none", StringComparison.OrdinalIgnoreCase);
         ControlNetMode? mode = ModeFromWords(unionType);
         if (!rawMap) mode ??= ModeFromWords(preprocessor);
-        return (mode ?? ModeFromWords(Path.GetFileNameWithoutExtension(filePath ?? "")), rawMap);
+        return (mode ?? DetectMode(filePath), rawMap);
     }
 
     internal static ControlNetMode? FluxToolsMode(string modelName) =>
         modelName.Contains("canny", StringComparison.OrdinalIgnoreCase) ? ControlNetMode.Canny
         : modelName.Contains("depth", StringComparison.OrdinalIgnoreCase) ? ControlNetMode.Depth : null;
 
-    internal static bool UsesBackend(ControlNetMode? mode, bool rawMap) => !rawMap && mode is
+    internal static bool UsesBackend(ControlNetMode mode, bool rawMap) => !rawMap && mode is
         ControlNetMode.Depth or ControlNetMode.OpenPose or ControlNetMode.SoftEdge or ControlNetMode.Scribble
         or ControlNetMode.LineArt or ControlNetMode.Normal or ControlNetMode.Segmentation;
 
