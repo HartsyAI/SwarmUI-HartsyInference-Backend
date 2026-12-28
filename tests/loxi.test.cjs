@@ -4,7 +4,7 @@ const { test } = require('node:test');
 const { join } = require('node:path');
 const { chromium } = require('playwright-core');
 
-test('Loxi tool follows capabilities, uploads the selected files once and clears stale previews', async t => {
+test('Clip tools follow capabilities, upload each file once and clear stale previews', async t => {
     const browser = await chromium.launch({ executablePath: process.env.CHROME_PATH });
     t.after(() => browser.close());
     const page = await browser.newPage({ viewport: { width: 390, height: 840 } });
@@ -88,4 +88,38 @@ test('Loxi tool follows capabilities, uploads the selected files once and clears
     await pix.locator('textarea').fill('A new prompt');
     assert.equal(await pix.locator('a').getAttribute('href'), null);
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
+
+    await page.evaluate(() => {
+        currentBackendFeatureSet.push('hartsy_wearact');
+        featureSetChangers[0]();
+    });
+    const wear = page.locator('section').filter({ hasText: 'WearAct' });
+    assert.equal(await wear.count(), 1);
+    const wearFrames = wear.locator('[name=frames]');
+    await wearFrames.fill('1');
+    assert.equal(await wearFrames.evaluate(input => input.validity.rangeUnderflow), true);
+    await wear.locator('textarea').fill('Apply the blue jacket');
+    await wear.locator('input[type=file]').first().setInputFiles([
+        { name: 'front.png', mimeType: 'image/png', buffer: Buffer.from([1, 2]) },
+        { name: 'back.jpg', mimeType: 'image/jpeg', buffer: Buffer.from([5, 6]) },
+    ]);
+    await wear.locator('input[type=file]').last().setInputFiles({
+        name: 'driver.mp4', mimeType: 'video/mp4', buffer: Buffer.from([3, 4]),
+    });
+    await wear.locator('[name=size]').selectOption('long');
+    await wearFrames.fill('10');
+    await wear.locator('button').click();
+    await page.waitForFunction(() => calls.length === 5);
+    assert.deepEqual(await page.evaluate(() => calls[4]), {
+        route: 'HartsyInferenceWearAct',
+        args: { garments: ['data:image/png;base64,AQI=', 'data:image/jpeg;base64,BQY='],
+            video: 'data:video/mp4;base64,AwQ=', prompt: 'Apply the blue jacket', size: 'long', frames: 10, seed: 43 },
+    });
+    await page.evaluate(() => done({ success: true, video: 'data:video/mp4;base64,AwQ=', elapsed_seconds: 12,
+        frames: 10, fps: 23.976, seed: 43 }));
+    await wear.locator('a').waitFor({ state: 'visible' });
+    assert.match(await wear.locator('output').innerText(), /10 frames at 23.98 fps/);
+    assert.equal(await wear.locator('a').getAttribute('download'), 'wearact.mp4');
+    await wear.locator('textarea').fill('Apply the red jacket');
+    assert.equal(await wear.locator('a').getAttribute('href'), null);
 });

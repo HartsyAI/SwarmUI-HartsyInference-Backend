@@ -1,6 +1,7 @@
 // Local clip tools run independently of the selected prompt model.
 function hartsyClipEditor(id, title, route) {
     const pix = id === 'hartsy_pixrenderer';
+    const wear = id === 'hartsy_wearact';
     return {
         panel: null,
         refresh() {
@@ -23,13 +24,14 @@ function hartsyClipEditor(id, title, route) {
             panel.innerHTML = `<section class="hartsy-loxi">
                 <h4>${title}</h4>
                 <p>${pix ? 'Describe the result and supply a motion guide such as a depth or edge video. Use a constant frame rate. The silent output is 1280 × 704.'
+                    : wear ? 'Choose up to eight garment images and a driving clip, then describe the edit. The preview is silent.'
                     : 'Replace the person in a short clip. Choose a portrait and a constant-rate video. The preview is silent.'}</p>
-                ${pix ? '<label>Prompt<textarea name="prompt" rows="3" maxlength="2048" required></textarea></label>' : ''}
+                ${pix || wear ? '<label>Prompt<textarea name="prompt" rows="3" maxlength="2048" required></textarea></label>' : ''}
                 <div class="hartsy-loxi-pair">
-                    <label>${pix ? 'Optional reference · 1280 × 704' : 'Reference · PNG or JPEG'}<input type="file" accept="image/png,image/jpeg"><img alt="Reference" hidden></label>
-                    <label>Motion · MP4 or WebM<input type="file" accept="video/mp4,video/webm"><video muted controls playsinline hidden></video></label>
+                    <label>${pix ? 'Optional reference · 1280 × 704' : wear ? 'Garments · PNG or JPEG' : 'Reference · PNG or JPEG'}<input type="file" accept="image/png,image/jpeg" ${wear ? 'multiple' : ''}><img alt="First reference" hidden></label>
+                    <label>${wear ? 'Driving clip' : 'Motion'} · MP4 or WebM<input type="file" accept="video/mp4,video/webm"><video muted controls playsinline hidden></video></label>
                     <div class="hartsy-loxi-result" hidden>
-                        <a download="${pix ? 'pixrenderer' : 'loxi-preview'}.mp4">Download MP4</a>
+                        <a download="${pix ? 'pixrenderer' : wear ? 'wearact' : 'loxi-preview'}.mp4">Download MP4</a>
                         <video controls playsinline loop></video>
                     </div>
                 </div>
@@ -43,9 +45,10 @@ function hartsyClipEditor(id, title, route) {
                     : `<label>Size<select name="size">
                         <option value="portrait">Portrait · 256 × 448</option>
                         <option value="landscape">Landscape · 448 × 256</option>
-                        <option value="small">Draft · 144 × 256</option>
+                        ${wear ? '<option value="long">Long portrait · 192 × 352</option>' : '<option value="small">Draft · 144 × 256</option>'}
                     </select></label>`}
-                    <label>Frames${pix ? '<input name="frames" type="number" min="2" max="161" value="121" required>' : '<select name="frames"></select>'}</label>
+                    <label>Frames${pix ? '<input name="frames" type="number" min="2" max="161" value="121" required>'
+                        : wear ? '<input name="frames" type="number" min="2" value="13" required>' : '<select name="frames"></select>'}</label>
                     <label>Seed<input name="seed" type="number" value="${pix ? 42 : 43}" min="0" max="2147483647" step="1" required></label>
                 </div>
                 <button type="button" class="basic-button">Render preview</button>
@@ -63,7 +66,7 @@ function hartsyClipEditor(id, title, route) {
             const preview = root.querySelector('.hartsy-loxi-result');
             const output = preview.querySelector('video');
             const link = root.querySelector('a');
-            for (let n = 5; !pix && n <= 45; n += 4) {
+            for (let n = 5; !pix && !wear && n <= 45; n += 4) {
                 frames.add(new Option(String(n), String(n), false, n === 9));
             }
             const clear = () => {
@@ -93,7 +96,8 @@ function hartsyClipEditor(id, title, route) {
                         return;
                     }
                     const limit = i ? 32 : 8;
-                    if (!input.accept.split(',').includes(file.type) || !file.size || file.size > limit * 1048576) {
+                    if (input.files.length > (wear && !i ? 8 : 1) || [...input.files].some(item =>
+                        !input.accept.split(',').includes(item.type) || !item.size || item.size > limit * 1048576)) {
                         message.textContent = `Choose a supported file up to ${limit} MiB.`;
                         input.value = '';
                         return;
@@ -112,8 +116,10 @@ function hartsyClipEditor(id, title, route) {
                 if (run.disabled) {
                     return;
                 }
-                if (!files[1].files.length || (pix ? !prompt.value.trim() : !files[0].files.length) || !fields.every(field => field.reportValidity())) {
+                if (!files[1].files.length || (!pix && !files[0].files.length) ||
+                    ((pix || wear) && !prompt.value.trim()) || !fields.every(field => field.reportValidity())) {
                     message.textContent = pix ? 'Choose a motion guide, enter a prompt and check the settings.'
+                        : wear ? 'Choose garments and a driving clip, enter a prompt and check the settings.'
                         : 'Choose both files and a whole-number seed from 0 to 2147483647.';
                     return;
                 }
@@ -121,13 +127,16 @@ function hartsyClipEditor(id, title, route) {
                 busy(true);
                 message.textContent = 'Rendering locally. Use Swarm Interrupt to cancel.';
                 try {
-                    const [image, video] = await Promise.all(files.map(input => input.files.length ? dataUrl(input.files[0]) : ''));
+                    const [images, video] = await Promise.all([
+                        Promise.all([...files[0].files].map(dataUrl)), dataUrl(files[1].files[0]),
+                    ]);
                     const settings = pix ? {
                         prompt: prompt.value, mode: root.querySelector('[name=mode]').value,
                         strength: Number(root.querySelector('[name=strength]').value),
                         fast: root.querySelector('[name=schedule]').value === 'fast',
-                    } : { size: size.value };
-                    const args = { image, video, ...settings, frames: Number(frames.value), seed: Number(seed.value) };
+                    } : wear ? { size: size.value, prompt: prompt.value } : { size: size.value };
+                    const inputs = wear ? { garments: images } : { image: images[0] || '' };
+                    const args = { ...inputs, video, ...settings, frames: Number(frames.value), seed: Number(seed.value) };
                     const result = await new Promise((resolve, reject) => genericRequest(route, args, resolve, 0, reject));
                     if (!result?.success || !result.video?.startsWith('data:video/mp4;base64,')) {
                         throw new Error(result?.error || 'No MP4 preview was returned.');
@@ -149,8 +158,10 @@ function hartsyClipEditor(id, title, route) {
 }
 const HartsyLoxiEditor = hartsyClipEditor('hartsy_loxi', 'Loxi-Edit', 'HartsyInferenceLoxiEdit');
 const HartsyPixRenderer = hartsyClipEditor('hartsy_pixrenderer', 'PixRenderer', 'HartsyInferencePixRenderer');
+const HartsyWearAct = hartsyClipEditor('hartsy_wearact', 'WearAct', 'HartsyInferenceWearAct');
 featureSetChangers.push(() => {
     HartsyLoxiEditor.refresh();
     HartsyPixRenderer.refresh();
+    HartsyWearAct.refresh();
     return [[], []];
 });
