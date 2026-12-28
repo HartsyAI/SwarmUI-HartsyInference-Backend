@@ -22,6 +22,7 @@ public partial class HartsyInferenceBackend
         }
         try
         {
+            using var claim = ClaimDirectGeneration();
             if (!HasPixRenderer)
             {
                 return null;
