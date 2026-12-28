@@ -10,10 +10,10 @@ namespace Hartsy.Extensions.HartsyInferenceBackend.Backends;
 public partial class HartsyInferenceBackend
 {
     internal bool HasWearAct => _engine?.ComputeBackend.LaunchLimits is not null
-        && Path.IsPathFullyQualified(Settings?.WearActCheckpoint ?? "")
-        && Path.IsPathFullyQualified(Settings.WearActVae)
-        && Path.IsPathFullyQualified(Settings.WearActTextEncoder)
-        && Path.IsPathFullyQualified(Settings.WearActScratchDirectory);
+        && IsWearActPath(Settings?.WearActCheckpoint)
+        && IsWearActPath(Settings.WearActVae)
+        && IsWearActPath(Settings.WearActTextEncoder)
+        && IsWearActPath(Settings.WearActScratchDirectory);
 
     internal async Task<(Image Video, WearActResult Result)?> TryRunWearActAsync(VideoRequest request,
         CancellationToken cancel)
@@ -42,4 +42,7 @@ public partial class HartsyInferenceBackend
             _genLock.Release();
         }
     }
+
+    private static bool IsWearActPath(string path) =>
+        !string.IsNullOrWhiteSpace(path) && Path.IsPathFullyQualified(path);
 }

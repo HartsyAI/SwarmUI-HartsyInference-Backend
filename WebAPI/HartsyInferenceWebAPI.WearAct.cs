@@ -38,8 +38,8 @@ public static partial class HartsyInferenceWebAPI
         {
             if (string.IsNullOrWhiteSpace(prompt) || prompt.Length > 2048)
                 return Error("Describe the garment edit in up to 2,048 characters.");
-            if (frames is < 1 or > 45 || seed < 0)
-                return Error("Choose 1 through 45 frames and a nonnegative seed.");
+            if (frames < 1 || seed < 0)
+                return Error("Choose a positive frame count and a nonnegative seed.");
             if (raw["garments"] is not JArray { Count: >= 1 and <= 8 } garments ||
                 garments.Any(image => image.Type != JTokenType.String))
                 return Error("Choose one to eight garment images.");
@@ -49,16 +49,19 @@ public static partial class HartsyInferenceWebAPI
                 _ => throw new ArgumentException("Choose a WearAct preview size."),
             };
             List<ImageData> references = new(garments.Count);
-            long garmentPixels = 0;
+            const ulong MaxGarmentPixels = 16 * 1024 * 1024;
+            ulong garmentPixels = 0;
             foreach (JToken garment in garments)
             {
                 stop.Token.ThrowIfCancellationRequested();
                 string data = garment.Value<string>();
                 byte[] bytes = LoxiPreview.Decode(data, video: false);
                 MagickImageInfo info = new(bytes);
-                garmentPixels += (long)info.Width * info.Height;
-                if (info.Format is not (MagickFormat.Png or MagickFormat.Jpeg) || garmentPixels > 16L * 1024 * 1024)
+                ulong pixels = (ulong)info.Width * info.Height;
+                if (info.Format is not (MagickFormat.Png or MagickFormat.Jpeg) ||
+                    pixels == 0 || pixels > MaxGarmentPixels - garmentPixels)
                     return Error("Choose PNG or JPEG garments totaling up to 16 megapixels.");
+                garmentPixels += pixels;
                 (byte[] rgb, int w, int h) = RgbToImage.ToHwcRgb(ImageFile.FromDataString(data) as Image);
                 references.Add(new ImageData { Rgb = rgb, Width = w, Height = h });
             }
