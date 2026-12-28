@@ -15,6 +15,19 @@ namespace SwarmUI_HartsyInference.Tests;
 
 public sealed class BackendMemoryTests
 {
+    [Fact]
+    public void CleanupCannotOverlapGenerationOrOtherCleanup()
+    {
+        using SemaphoreSlim gate = new(1, 1);
+        gate.Wait();
+        Assert.False(BackendMemory.TryRelease(gate, () => throw new Exception()));
+        gate.Release();
+        Assert.True(BackendMemory.TryRelease(gate, () => !gate.Wait(0)));
+        Assert.Throws<InvalidOperationException>(() =>
+            BackendMemory.TryRelease(gate, () => throw new InvalidOperationException()));
+        Assert.True(gate.Wait(0));
+    }
+
     [Theory]
     [InlineData(17, 49, 49, null)]
     [InlineData(17, 173, null, 173)]

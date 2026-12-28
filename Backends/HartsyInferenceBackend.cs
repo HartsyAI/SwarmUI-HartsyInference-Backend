@@ -605,7 +605,19 @@ public partial class HartsyInferenceBackend : AbstractT2IBackend
         await Task.CompletedTask;
     }
 
-    public override async Task<bool> FreeMemory(bool systemRam)
+    // Tools call us directly, bypassing the scheduler that normally records activity.
+    private T2IBackendAccess ClaimDirectGeneration()
+    {
+        if (BackendData is not { } data) return null;
+        T2IBackendAccess claim = new(data);
+        MemCleaner.TickIsGenerating();
+        return claim;
+    }
+
+    public override Task<bool> FreeMemory(bool systemRam) =>
+        Task.FromResult(BackendMemory.TryRelease(_genLock, () => FreeMemoryUnderLock(systemRam)));
+
+    private bool FreeMemoryUnderLock(bool systemRam)
     {
         if (_engine is null)
         {
@@ -621,7 +633,6 @@ public partial class HartsyInferenceBackend : AbstractT2IBackend
             GC.WaitForPendingFinalizers();
         }
         CurrentModelName = null;
-        await Task.CompletedTask;
         return true;
     }
 
@@ -778,7 +789,7 @@ public partial class HartsyInferenceBackend : AbstractT2IBackend
                 // One retry: a pipeline cached from an earlier, larger model often holds VRAM this request needs, and FreeMemory releases it.
                 // A second failure means the request does not fit.
                 HartsyLogs.Warning($"{first.Message} Freeing cached models and retrying once.");
-                await FreeMemory(false);
+                FreeMemoryUnderLock(false);
                 try
                 {
                     outputs = await Dispatch();
@@ -1315,6 +1326,7 @@ public partial class HartsyInferenceBackend : AbstractT2IBackend
         await _genLock.WaitAsync(cancel);
         try
         {
+            using var claim = ClaimDirectGeneration();
             return await RunVision(spec, new VisionRequest
             {
                 Image = new EngineImage { Rgb = rgb, Width = width, Height = height },

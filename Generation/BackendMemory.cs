@@ -16,6 +16,20 @@ namespace Hartsy.Extensions.HartsyInferenceBackend.Generation;
 /// unit parsing and resource admission belong to the engine.</summary>
 internal static class BackendMemory
 {
+    /// <summary>Idle and explicit cleanup must never sweep device allocations while a job owns them.</summary>
+    internal static bool TryRelease(SemaphoreSlim generation, Func<bool> release)
+    {
+        if (!generation.Wait(0)) return false;
+        try
+        {
+            return release();
+        }
+        finally
+        {
+            generation.Release();
+        }
+    }
+
     private static string Optional(string value)
         => string.IsNullOrWhiteSpace(value) || value.Trim().Equals("auto", StringComparison.OrdinalIgnoreCase)
             ? null : value.Trim().ToLowerInvariant();
