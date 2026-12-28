@@ -1,5 +1,6 @@
 using System.IO;
 using Hartsy.Extensions.HartsyInferenceBackend.Generation;
+using HartsyInference.Engine;
 using HartsyInference.Engine.Requests;
 using HartsyInference.Engine.Services;
 using HartsyInference.Video.Encoding;
@@ -29,13 +30,10 @@ public partial class HartsyInferenceBackend
             {
                 throw new SwarmReadableErrorException(BackendMemory.PreviewRefusal("PixRenderer", restriction));
             }
-            string ffmpeg = VideoTools.ResolveFfmpeg(Utilities.FfmegLocation);
-            if (string.IsNullOrWhiteSpace(ffmpeg))
-            {
-                throw new SwarmReadableErrorException("PixRenderer requires FFmpeg and ffprobe. Configure paths.ffmpegDir or the server PATH and restart Swarm.");
-            }
+            FfmpegRuntime.Tools tools = await VideoOutputEncoder.ResolveToolsAsync(
+                FfmpegRuntime.Operation.Decode, "libx264", cancel);
             const int width = PixRendererPreview.Width, height = PixRendererPreview.Height;
-            FfmpegProcessDecoder decoder = new(ffmpeg);
+            FfmpegProcessDecoder decoder = tools.CreateDecoder();
             FfmpegProcessDecoder.Result input;
             string path = Path.Combine(Path.GetTempPath(), $"pix-{Guid.NewGuid():N}.video");
             try
@@ -58,7 +56,7 @@ public partial class HartsyInferenceBackend
             List<byte[]> output = new(frames);
             service.Render(request with { Structure = input.Frames }, frame => output.Add(frame.Rgb), cancel);
             cancel.ThrowIfCancellationRequested();
-            return (VideoOutputEncoder.EncodeAtRate([.. output], width, height, rate, "h264-mp4", cancel), input.Fps);
+            return (VideoOutputEncoder.EncodeAtRate([.. output], width, height, rate, "h264-mp4", cancel, binary: tools.Ffmpeg.Path), input.Fps);
         }
         finally
         {
