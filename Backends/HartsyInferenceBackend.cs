@@ -81,6 +81,18 @@ public partial class HartsyInferenceBackend : AbstractT2IBackend
         [ConfigComment("Full path to Wan's original BF16 umT5 encoder repacked as safetensors for PixRenderer.")]
         public string PixRendererTextEncoder = "";
 
+        [ConfigComment("Original WearAct-480p model.safetensors file for local noncommercial research. Leave blank to disable.")]
+        public string WearActCheckpoint = "";
+
+        [ConfigComment("Full path to the Wan 2.2 48-channel VAE.")]
+        public string WearActVae = "";
+
+        [ConfigComment("Full path to a Wan umT5-XXL encoder in safetensors format.")]
+        public string WearActTextEncoder = "";
+
+        [ConfigComment("Directory for temporary WearAct videos. Use the model storage drive.")]
+        public string WearActScratchDirectory = "";
+
         [ConfigComment("Which GPU this backend runs on.\nTo use more than one GPU, add one backend per GPU.\nNot used when Compute Backend is CPU.")]
         [SettingsOptions(Impl = typeof(GpuChoices.MainGpuOptions))]
         public string GPU_ID = "0";
@@ -331,7 +343,8 @@ public partial class HartsyInferenceBackend : AbstractT2IBackend
         get
         {
             IEnumerable<string> features = HasLoxi ? DeclaredFeatures.Append("hartsy_loxi") : DeclaredFeatures;
-            return HasPixRenderer ? features.Append("hartsy_pixrenderer") : features;
+            if (HasPixRenderer) features = features.Append("hartsy_pixrenderer");
+            return HasWearAct ? features.Append("hartsy_wearact") : features;
         }
     }
 
