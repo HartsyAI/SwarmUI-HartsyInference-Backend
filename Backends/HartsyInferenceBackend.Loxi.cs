@@ -23,6 +23,12 @@ public partial class HartsyInferenceBackend
             {
                 return null;
             }
+            string restriction = DirectPreviewRestriction
+                ?? BackendMemory.DirectModelRestriction(request.Memory?.Snapshot(), _engine.BackendSelector);
+            if (restriction is not null || request.Vram is { IsEmpty: false })
+            {
+                throw new SwarmReadableErrorException(BackendMemory.PreviewRefusal("Loxi", restriction ?? "VRAM overrides"));
+            }
             string ffmpeg = VideoTools.ResolveFfmpeg(Utilities.FfmegLocation);
             if (string.IsNullOrWhiteSpace(ffmpeg))
             {

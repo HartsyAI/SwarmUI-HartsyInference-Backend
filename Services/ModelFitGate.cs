@@ -6,7 +6,6 @@ using HartsyInference.Core.Memory.Vram;
 using HartsyInference.Engine.Dispatch;
 using HartsyInference.Engine.Planning;
 using HartsyInference.Engine.Planning.Memory;
-using HartsyInference.Engine.Requests;
 using SwarmUI.Backends;
 using SwarmUI.Core;
 using SwarmUI.Text2Image;
@@ -188,9 +187,19 @@ public static class ModelFitGate
         {
             return RequestFit.NoOpinion("modality not routed");
         }
-        List<BackendDeviceEntry> entries = [.. BackendDeviceRegistry.Entries
-            .Where(entry => BackendDeviceRegistry.IsDispatchable(entry.Key)).Select(entry => entry.Value)];
-        if (entries.Count == 0)
+        List<BackendDeviceEntry> entries = [];
+        bool registered = false;
+        foreach ((AbstractT2IBackend backend, BackendDeviceEntry entry) in BackendDeviceRegistry.Entries)
+        {
+            if (!BackendDeviceRegistry.IsDispatchable(backend)) continue;
+            registered = true;
+            // A forbidden card must not win the fit preference and leave a usable card waiting for it.
+            if (backend is not SiBackend hartsy || hartsy.MemoryRefusal(input, family) is null)
+            {
+                entries.Add(entry);
+            }
+        }
+        if (!registered)
         {
             // Our own backends running with nothing in the registry is a registration fault, not a shrug.
             if (Program.Backends.RunningBackendsOfType<SiBackend>().Any(BackendDeviceRegistry.IsDispatchable)
@@ -200,6 +209,10 @@ public static class ModelFitGate
                     + "registered its device, so generations are routed without memory checks.");
             }
             return RequestFit.NoOpinion("no registered devices");
+        }
+        if (entries.Count == 0)
+        {
+            return RequestFit.NoOpinion("no backend supports the requested memory settings and finishing passes");
         }
         ModelSpec spec = ModelSupport.BuildSpec(model, family, input, stageBundles: false);
         if (string.IsNullOrEmpty(spec.LocalPath))
@@ -213,18 +226,12 @@ public static class ModelFitGate
             return RequestFit.NoOpinion("no local checkpoint path");
         }
         // A video size the user left unset is estimated at the one the engine's planner resolves for the family, so the estimate matches the recipe's output.
-        VideoEffectiveSettings videoPlan = null;
+        VideoPlan videoPlan = null;
         if (family.Kind == ModelSupport.Kind.Video)
         {
-            VideoRequest planRequest = new()
-            {
-                Prompt = "",
-                Width = input.TryGet(T2IParamTypes.Width, out int planWidth) ? planWidth : null,
-                Height = input.TryGet(T2IParamTypes.Height, out int planHeight) ? planHeight : null,
-            };
             try
             {
-                videoPlan = entries[0].Engine.VideoPlanning.PlanAsync(spec, planRequest).GetAwaiter().GetResult().EffectiveSettings;
+                videoPlan = entries[0].Engine.VideoPlanning.PlanAsync(spec, SiBackend.VideoFitRequest(input)).GetAwaiter().GetResult();
             }
             catch (Exception ex)
             {
@@ -232,7 +239,11 @@ public static class ModelFitGate
                 return RequestFit.NoOpinion("no video plan");
             }
         }
-        MemoryEstimateRequest request = SiBackend.MapMemoryEstimateRequest(input, family, videoPlan);
+        MemoryEstimateRequest request = SiBackend.MapMemoryEstimateRequest(input, family, videoPlan?.EffectiveSettings);
+        if (videoPlan is not null)
+        {
+            request = WanFitGeometry.Apply(request, videoPlan.Recipe, videoPlan.EffectiveSettings, () => SiBackend.VideoFitInput(input));
+        }
         string shape = RequestShape(input, request);
 
         Dictionary<string, (BackendDeviceEntry Entry, MemoryFit Fit, bool OutOfMemory)> assessed = [];
@@ -284,7 +295,10 @@ public static class ModelFitGate
         int controlNets = T2IParamTypes.Controlnets.Count(holder => holder?.Model is not null
             && input.TryGet(holder.Model, out T2IModel controlNet) && controlNet is not null);
         return $"frames={(request.Frames is null ? "default" : "set")}|refiner={refinerUpscale:0.##}|loras={loras}"
-            + $"|controlnets={controlNets}|vram={request.Vram}";
+            + $"|controlnets={controlNets}|vram={request.Vram}"
+            + BackendMemory.ComponentFailureKey(request.Components)
+            + WanFitGeometry.FailureKey(request)
+            + (string.IsNullOrWhiteSpace(request.VideoSwapModel) ? "" : $"|swap={request.VideoSwapModel}");
     }
 
     /// <summary>Whether a profile should be treated as out of memory for this request: it failed on a request of the
@@ -332,10 +346,8 @@ public static class ModelFitGate
             string device = entry.DeviceName ?? entry.DeviceKey;
             bool allowed;
             string refusal = null;
-            if (pinned || fit.EffectiveTier == VramTier.Performance || fit.Verdict == MemoryFitVerdict.Unknown)
+            if (BackendMemory.BypassFitRouting(pinned, fit.EffectiveTier, fit.Verdict, outOfMemory))
             {
-                // Pinned is the operator choosing the card outright; routing has no say, and a refusal would only
-                // turn the engine's own precise error into a vaguer one.
                 allowed = true;
             }
             else if (outOfMemory)

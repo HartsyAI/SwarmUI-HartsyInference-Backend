@@ -29,6 +29,11 @@ public static partial class HartsyInferenceWebAPI
         {
             return Error("No running CUDA backend has PixRenderer configured.");
         }
+        backends = BackendMemory.CompatiblePreviews(backends, b => b.DirectPreviewRestriction, out string restriction);
+        if (restriction is not null)
+        {
+            return Error(BackendMemory.PreviewRefusal("PixRenderer", restriction));
+        }
         using Session.GenClaim claim = session.Claim(liveGens: 1);
         using CancellationTokenSource stop = CancellationTokenSource.CreateLinkedTokenSource(
             claim.InterruptToken, claim.LocalClaimInterrupt.Token, Program.GlobalProgramCancel);

@@ -76,6 +76,13 @@ test('Loxi tool follows capabilities, uploads the selected files once and clears
         args: { prompt:'A moving orange ball', image:'', mode:'appearance', video:'data:video/mp4;base64,AwQ=',
             strength:1, fast:true, frames:121, seed:42 },
     });
+    const refusal = "PixRenderer cannot run with this backend's memory settings (disabled CPU offload). Choose a compatible backend.";
+    await page.evaluate(error => done({ success:false, error }), refusal);
+    await pix.getByText(refusal, { exact: true }).waitFor({ state:'visible' });
+    assert.equal(await pix.locator('button').isEnabled(), true);
+    assert.equal(await page.evaluate(() => calls.length), 3);
+    await pix.locator('button').click();
+    await page.waitForFunction(() => calls.length === 4);
     await page.evaluate(() => done({ success:true, video:'data:video/mp4;base64,AwQ=', elapsed_seconds:45, frames:121, fps:24, seed:42 }));
     await pix.locator('a').waitFor({ state:'visible' });
     await pix.locator('textarea').fill('A new prompt');

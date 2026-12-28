@@ -25,6 +25,10 @@ public partial class HartsyInferenceBackend
             {
                 return null;
             }
+            if (DirectPreviewRestriction is string restriction)
+            {
+                throw new SwarmReadableErrorException(BackendMemory.PreviewRefusal("PixRenderer", restriction));
+            }
             string ffmpeg = VideoTools.ResolveFfmpeg(Utilities.FfmegLocation);
             if (string.IsNullOrWhiteSpace(ffmpeg))
             {

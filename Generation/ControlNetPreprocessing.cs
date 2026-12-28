@@ -1,4 +1,3 @@
-using System.IO;
 using HartsyInference.Core.Backends;
 using HartsyInference.Core.Tensors;
 using HartsyInference.Diffusion.Adapters;
@@ -9,31 +8,8 @@ namespace Hartsy.Extensions.HartsyInferenceBackend.Generation;
 
 /// <summary>Turns a raw ControlNet input image into the annotated RGB hint the Engine expects.
 /// <para>The Engine's <see cref="ControlNetConditioning"/> takes the hint as already preprocessed. Annotation stays host-side because the annotators consume SwarmUI <c>Image</c> objects and download their own weights.</para></summary>
-public static class ControlNetPreprocessing
+public static partial class ControlNetPreprocessing
 {
-    /// <summary>Infers the control type from the checkpoint file name. Mirrors the engine's private <c>ControlNetLoader.DetectMode</c>; keep the two in sync.</summary>
-    public static ControlNetMode DetectMode(string filePath)
-    {
-        return ModeFromWords(Path.GetFileNameWithoutExtension(filePath ?? "")) ?? ControlNetMode.Depth;
-    }
-
-    /// <summary>The control type a name implies (a checkpoint file name, a SwarmUI preprocessor name or a union type), or null when it names none.</summary>
-    public static ControlNetMode? ModeFromWords(string text)
-    {
-        string lowered = (text ?? "").ToLowerInvariant();
-        if (lowered.Contains("canny") || lowered.Contains("mlsd")) return ControlNetMode.Canny;
-        if (lowered.Contains("depth") || lowered.Contains("zoedepth") || lowered.Contains("midas") || lowered.Contains("leres")) return ControlNetMode.Depth;
-        if (lowered.Contains("openpose") || lowered.Contains("pose")) return ControlNetMode.OpenPose;
-        if (lowered.Contains("scribble")) return ControlNetMode.Scribble;
-        if (lowered.Contains("tile")) return ControlNetMode.Tile;
-        if (lowered.Contains("normal")) return ControlNetMode.Normal;
-        if (lowered.Contains("seg")) return ControlNetMode.Segmentation;
-        if (lowered.Contains("inpaint") || lowered.Contains("repaint")) return ControlNetMode.Inpaint;
-        if (lowered.Contains("lineart") || lowered.Contains("line_art")) return ControlNetMode.LineArt;
-        if (lowered.Contains("softedge") || lowered.Contains("hed") || lowered.Contains("pidi") || lowered.Contains("ted")) return ControlNetMode.SoftEdge;
-        return null;
-    }
-
     /// <summary>The hint as it is, as RGB pixels: for an image that already is a control map (SwarmUI's Preprocessor set to None), and for the modes that condition on the image itself.</summary>
     public static ImageData PassThrough(SwarmUI.Utils.Image image)
     {
