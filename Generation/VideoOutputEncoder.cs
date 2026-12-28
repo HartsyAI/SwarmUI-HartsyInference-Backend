@@ -8,7 +8,7 @@ namespace Hartsy.Extensions.HartsyInferenceBackend.Generation;
 
 /// <summary>Muxes raw RGB frames from a HartsyInference video pipeline into an encoded container, returned as a SwarmUI <see cref="Image"/> with a video MediaType.
 ///
-/// <para>The C# twin of ComfyUI's <c>SwarmSaveAnimationWS.py</c>: same per-format ffmpeg arguments, <c>rawvideo rgb24</c> stdin piping and <c>VideoFormat</c> names. ffmpeg comes from Swarm's resolver (<see cref="Utilities.FfmegLocation"/>: system ffmpeg or ComfyUI's vendored imageio-ffmpeg). No encoder is bundled.</para></summary>
+/// <para>Uses the engine's configured ffmpeg or Swarm's system and ComfyUI lookup. No encoder is bundled.</para></summary>
 public static class VideoOutputEncoder
 {
     /// <summary>A stereo audio track to mux into the video container, e.g. LTX-2's soundtrack or a Wan S2V speech clip. <see cref="Right"/> may be null for mono (Left is duplicated).</summary>
@@ -90,12 +90,12 @@ public static class VideoOutputEncoder
     private static (Process Proc, string TmpFile, string AudioTmp, MediaType Type) StartFfmpegEncode(
         int width, int height, string fps, string format, AudioTrack audio, CancellationToken cancel)
     {
-        string ffmpeg = Utilities.FfmegLocation.Value;
+        string ffmpeg = VideoTools.ResolveFfmpeg(Utilities.FfmegLocation);
         if (string.IsNullOrWhiteSpace(ffmpeg))
         {
             throw new SwarmUserErrorException(
                 "HartsyInference video output requires ffmpeg, but no ffmpeg was found. "
-                + "Install ffmpeg on your system PATH (or install the ComfyUI self-start backend, whose bundled copy Swarm reuses).");
+                + "Configure paths.ffmpegDir, install ffmpeg on PATH or use ComfyUI's bundled copy, then restart Swarm.");
         }
         (string videoArgs, string ext, MediaType type) = FormatArgs(format);
         string audioCodec = audio is not null && audio.HasSamples ? AudioArgsForContainer(ext) : null;

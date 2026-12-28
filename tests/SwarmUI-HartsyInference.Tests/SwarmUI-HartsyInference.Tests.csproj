@@ -41,6 +41,7 @@
     <ItemGroup>
         <!-- Only files with no SwarmUI dependency are compiled here, so the tests need no SwarmUI build. -->
         <Compile Include="..\..\Generation\LoxiPreview.cs" Link="LoxiPreview.cs" />
+        <Compile Include="..\..\Generation\VideoTools.cs" Link="VideoTools.cs" />
         <Compile Include="..\..\Generation\PixRendererPreview.cs" Link="PixRendererPreview.cs" />
         <Compile Include="..\..\Generation\BerniniEdits.cs" Link="BerniniEdits.cs" />
         <Compile Include="..\..\Generation\FastFramesGenerator.cs" Link="FastFramesGenerator.cs" />
