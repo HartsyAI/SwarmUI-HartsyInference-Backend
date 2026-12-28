@@ -1,6 +1,6 @@
 /**
  * Organizes the HartsyInference backend card that core renders under Server > Backends, without replacing core code:
- * - Groups the fields into Basics, Multi-GPU and Advanced sections, each with a link to its guide.
+ * - Groups the fields into Basics, Memory limits, Multi-GPU and Advanced sections, each with a link to its guide.
  * - Shows plain labels, with the saved name and a guide link in each tooltip. Saved names never change.
  * - Relists GPU when Compute Backend changes, from HartsyInferenceListGpus.
  * - Keeps a saved value a dropdown does not list, so the next Save does not overwrite it.
@@ -16,6 +16,9 @@ class HartsyBackendCard {
         /** Sections in card order. Basics starts open; the others open by themselves when a field in them is not at its default. */
         this.sections = [
             { key: 'basics', title: 'Basics', guide: '03-Backend-Settings.md#basics', fields: ['ComputeBackend', 'GPU_ID', 'LowVram', 'Previews'] },
+            { key: 'memory', title: 'Memory limits', guide: '03-Backend-Settings.md#memory-limits',
+                fields: ['AllowedDevices', 'AllowMultiGpu', 'AllowCpuOffload', 'AllowStorageOffload',
+                    'VramLimit', 'VramReserve', 'RamLimit', 'RamReserve', 'PinnedRamLimit'] },
             { key: 'multigpu', title: 'Multi-GPU', guide: '05-Multi-GPU.md', fields: ['TextEncoderGpuId', 'VaeGpuId', 'DitShardGpuId', 'CfgParallelGpuId'] },
             { key: 'advanced', title: 'Advanced', guide: '03-Backend-Settings.md#advanced', fields: ['OverQueue', 'AutoUpdate', 'KernelDirectory'] }
         ];
@@ -25,6 +28,15 @@ class HartsyBackendCard {
             GPU_ID: { label: 'GPU', guide: '03-Backend-Settings.md#gpu', default: '0' },
             LowVram: { label: 'VRAM Mode', guide: '03-Backend-Settings.md#vram-mode', default: 'Auto' },
             Previews: { label: 'Previews', guide: '03-Backend-Settings.md#previews', default: 'true' },
+            AllowedDevices: { label: 'Allowed GPUs', guide: '03-Backend-Settings.md#memory-limits', default: '' },
+            AllowMultiGpu: { label: 'Allow multiple GPUs', guide: '03-Backend-Settings.md#memory-limits', default: 'true' },
+            AllowCpuOffload: { label: 'Allow CPU offload', guide: '03-Backend-Settings.md#memory-limits', default: 'true' },
+            AllowStorageOffload: { label: 'Allow storage offload', guide: '03-Backend-Settings.md#memory-limits', default: 'true' },
+            VramLimit: { label: 'VRAM limit', guide: '03-Backend-Settings.md#memory-limits', default: '' },
+            VramReserve: { label: 'VRAM reserve', guide: '03-Backend-Settings.md#memory-limits', default: '' },
+            RamLimit: { label: 'RAM limit', guide: '03-Backend-Settings.md#memory-limits', default: '' },
+            RamReserve: { label: 'RAM reserve', guide: '03-Backend-Settings.md#memory-limits', default: '' },
+            PinnedRamLimit: { label: 'Pinned RAM limit', guide: '03-Backend-Settings.md#memory-limits', default: '' },
             TextEncoderGpuId: { label: 'Text Encoder GPU', guide: '05-Multi-GPU.md#text-encoder-gpu', default: '' },
             VaeGpuId: { label: 'VAE GPU', guide: '05-Multi-GPU.md#vae-gpu', default: '' },
             DitShardGpuId: { label: 'Model Split GPU', guide: '05-Multi-GPU.md#model-split-gpu', default: '' },
@@ -101,20 +113,85 @@ class HartsyBackendCard {
         if (!name || !cardBody) {
             return;
         }
-        if (name == 'ComputeBackend') {
+        if (name == 'ComputeBackend' || name == 'AllowedDevices') {
             // A GPU number means a different device under another compute backend, so a value the new list lacks is not kept.
-            cardBody.dataset.hartsyGpuReset = 'true';
+            cardBody.dataset.hartsyGpuReset = name == 'ComputeBackend' ? 'true' : 'false';
             this.applyGpuList(cardBody);
         }
         if (name == 'GPU_ID') {
+            this.applyGpuList(cardBody);
             this.clearMainGpuChoices(cardBody);
         }
         this.applyRules(cardBody);
     }
 
-    /** Clears a second-GPU choice that now names the main GPU, since the backend ignores a placement on its own main GPU. */
+    /** Under restricted Auto, ordinal zero means the first usable allowed GPU. Only the backend knows which one. */
+    restrictedAuto(cardBody) {
+        let allowed = this.valueOf(cardBody, 'AllowedDevices').trim().toLowerCase();
+        return this.valueOf(cardBody, 'ComputeBackend').toLowerCase() == 'auto' && allowed != '' && allowed != 'auto';
+    }
+
+    /** Mirror AllowedSelector without probing the machine-wide default API. Auto tries permitted
+     * devices in order, including both APIs when they share a nonzero ordinal. */
+    restrictedGpuList(cardBody, compute) {
+        let allowed = this.valueOf(cardBody, 'AllowedDevices').trim().toLowerCase();
+        if (!allowed || allowed == 'auto' || compute == 'cpu') {
+            return null;
+        }
+        let devices = new Set();
+        let groups = new Map();
+        for (let device of allowed.split(',')) {
+            let match = /^(cuda|vulkan):([0-9]+)$/.exec(device.trim());
+            if (!match || Number(match[2]) > 2147483647 || devices.has(`${match[1]}:${Number(match[2])}`)) {
+                return { values: [], names: [], issue: 'Use distinct cuda:N or vulkan:N entries in Allowed GPUs.' };
+            }
+            let kind = match[1], ordinal = String(Number(match[2]));
+            let key = `${kind}:${ordinal}`;
+            devices.add(key);
+            if (compute != 'auto' && compute != kind) {
+                continue;
+            }
+            if (compute != 'cuda' && !groups.has('0')) {
+                groups.set('0', []);
+            }
+            if (!groups.has(ordinal)) {
+                groups.set(ordinal, []);
+            }
+            groups.get(ordinal).push(key);
+        }
+        if (!groups.size) {
+            return { values: [], names: [], issue: `Allowed GPUs contains no ${compute} device.` };
+        }
+        let values = [...groups.keys()];
+        let names = values.map(value => {
+            if (value == '0' && compute == 'auto') {
+                return 'Auto (first usable allowed GPU)';
+            }
+            if (value == '0' && compute == 'vulkan') {
+                return 'Auto (' + [...devices].find(key => key.startsWith('vulkan:')) + ')';
+            }
+            return groups.get(value).join(' or ');
+        });
+        let selected = this.valueOf(cardBody, 'GPU_ID');
+        let candidates = selected == '0' ? devices : groups.get(selected) || [];
+        let kinds = new Set([...candidates].map(key => key.split(':')[0]));
+        let kind = compute == 'auto' ? (kinds.size == 1 ? [...kinds][0] : '') : compute;
+        return { values, names, kind };
+    }
+
+    primaryKind(cardBody) {
+        return cardBody.dataset.hartsyKind || '';
+    }
+
+    /** Only mark or clear a CUDA choice if the primary really names that CUDA ordinal. */
+    mainCudaGpu(cardBody) {
+        let gpu = this.valueOf(cardBody, 'GPU_ID');
+        return this.primaryKind(cardBody) == 'cuda' && !(gpu == '0' && this.restrictedAuto(cardBody)) ? gpu : null;
+    }
+
     clearMainGpuChoices(cardBody) {
-        let main = this.valueOf(cardBody, 'GPU_ID');
+        let main = this.mainCudaGpu(cardBody);
+        if (!main) return;
         for (let name of this.secondGpuFields) {
             let select = cardBody.querySelector(`select[data-name="${name}"]`);
             if (select && main != '' && select.value == main) {
@@ -276,24 +353,32 @@ class HartsyBackendCard {
         if (!compute || !gpu || gpu.tagName != 'SELECT') {
             return;
         }
-        if (!(compute.value in this.gpuLists)) {
+        let restricted = this.restrictedGpuList(cardBody, compute.value);
+        let notice = cardBody.querySelector('.hartsy-card-section-basics .hartsy-card-section-notice');
+        if (notice) {
+            let issue = restricted?.issue || (restricted && !restricted.values.includes(gpu.value)
+                ? 'The selected GPU is outside Allowed GPUs. Change GPU or Allowed GPUs.' : '');
+            notice.textContent = issue;
+            notice.style.display = issue ? 'block' : 'none';
+        }
+        if (!restricted && !(compute.value in this.gpuLists)) {
             this.requestGpuList(compute.value);
             return;
         }
-        let list = this.gpuLists[compute.value];
+        let list = restricted || this.gpuLists[compute.value];
         if (!list) {
             // The request failed, so the list core rendered stays.
             return;
         }
-        let reset = cardBody.dataset.hartsyGpuReset == 'true';
+        let reset = !restricted && cardBody.dataset.hartsyGpuReset == 'true';
         delete cardBody.dataset.hartsyGpuReset;
-        cardBody.dataset.hartsyKind = list.kind;
+        cardBody.dataset.hartsyKind = list.kind || '';
         gpu.closest('.auto-input')?.classList.toggle('hartsy-card-inactive', list.kind == 'cpu');
         if (list.kind == 'cpu') {
             // The backend ignores GPU on CPU, so the choice stays as it was for when a GPU backend is picked again.
             return;
         }
-        let signature = JSON.stringify([list.values, list.names]);
+        let signature = JSON.stringify([list.values, list.names, list.values.includes(gpu.value) ? null : gpu.value]);
         if (gpu.dataset.hartsySig != signature) {
             let current = gpu.value;
             gpu.innerHTML = '';
@@ -348,8 +433,9 @@ class HartsyBackendCard {
         if (!box) {
             return;
         }
-        let kind = cardBody.dataset.hartsyKind || '';
-        let main = kind == 'cuda' ? this.valueOf(cardBody, 'GPU_ID') : null;
+        let kind = this.primaryKind(cardBody);
+        let main = this.mainCudaGpu(cardBody);
+        let automatic = main == null && this.restrictedAuto(cardBody);
         let split = this.valueOf(cardBody, 'DitShardGpuId');
         let cfg = this.valueOf(cardBody, 'CfgParallelGpuId');
         for (let name of this.secondGpuFields) {
@@ -372,14 +458,27 @@ class HartsyBackendCard {
         }
         let gpuCount = this.cudaGpuCount();
         let notes = [];
+        let allow = cardBody.querySelector('[data-name="AllowMultiGpu"]');
+        let multiGpuOff = allow?.type == 'checkbox' ? !allow.checked : allow?.value?.toLowerCase() == 'false';
+        if (multiGpuOff && this.secondGpuFields.some(name => {
+            let value = this.valueOf(cardBody, name);
+            return value != '' && value != main;
+        })) {
+            notes.push(automatic
+                ? 'Allow multiple GPUs is off. A secondary GPU may differ from the one Auto selects. Set secondary GPU choices to None or allow multiple GPUs.'
+                : 'Allow multiple GPUs is off in Memory limits. Set secondary GPU choices to None or turn it on to use another GPU.');
+        }
         if (split != '' && cfg != '') {
             notes.push('Model Split GPU and CFG Parallel GPU can\'t be used together, and the backend won\'t start with both. Set one of them to None.');
+        }
+        if (kind == '' && automatic && this.secondGpuFields.some(name => this.valueOf(cardBody, name) != '')) {
+            notes.push('Auto may select Vulkan. Secondary GPU choices require a CUDA primary. Select CUDA or set the choices to None.');
         }
         if (gpuCount == 0) {
             notes.push('These settings need two NVIDIA GPUs that work with CUDA, and none was found on this machine.');
         }
         else if (kind != '' && kind != 'cuda') {
-            notes.push('These settings need the CUDA compute backend.');
+            notes.push('These settings need the CUDA compute backend. Select CUDA or set secondary GPU choices to None.');
         }
         else if (gpuCount == 1) {
             notes.push('These settings need a second NVIDIA GPU.');

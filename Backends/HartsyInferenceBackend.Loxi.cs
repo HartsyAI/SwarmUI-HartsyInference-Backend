@@ -1,5 +1,6 @@
 using System.IO;
 using Hartsy.Extensions.HartsyInferenceBackend.Generation;
+using HartsyInference.Engine;
 using HartsyInference.Engine.Requests;
 using HartsyInference.Engine.Services;
 using HartsyInference.Video.Encoding;
@@ -23,20 +24,23 @@ public partial class HartsyInferenceBackend
             {
                 return null;
             }
-            string ffmpeg = Utilities.FfmegLocation.Value;
-            if (string.IsNullOrWhiteSpace(ffmpeg))
+            string restriction = DirectPreviewRestriction
+                ?? BackendMemory.DirectModelRestriction(request.Memory?.Snapshot(), _engine.BackendSelector);
+            if (restriction is not null || request.Vram is { IsEmpty: false })
             {
-                throw new SwarmReadableErrorException("Loxi requires FFmpeg and ffprobe.");
+                throw new SwarmReadableErrorException(BackendMemory.PreviewRefusal("Loxi", restriction ?? "VRAM overrides"));
             }
+            FfmpegRuntime.Tools tools = await VideoOutputEncoder.ResolveToolsAsync(
+                FfmpegRuntime.Operation.Decode, "libx264", cancel);
             string directory = Path.GetFullPath(Settings.LoxiEditDirectory);
             string scratch = Path.Combine(Path.GetTempPath(), "hartsy-loxi");
-            FfmpegProcessDecoder decoder = new(ffmpeg);
+            FfmpegProcessDecoder decoder = tools.CreateDecoder();
             LoxiEditService service = new(_engine.ComputeBackend, directory, scratch, decoder);
             List<byte[]> frames = [];
             LoxiEditResult result = await service.EditAsync(request, frame => frames.Add(frame.Rgb), cancel);
             cancel.ThrowIfCancellationRequested();
             Image video = VideoOutputEncoder.EncodeAtRate([.. frames], result.Width, result.Height,
-                LoxiPreview.Rate(result.Fps), "h264-mp4", cancel);
+                LoxiPreview.Rate(result.Fps), "h264-mp4", cancel, binary: tools.Ffmpeg.Path);
             return (video, result);
         }
         finally

@@ -45,6 +45,7 @@ public static partial class HartsyInferenceWebAPI
         API.RegisterAPICall(HartsyInferenceClearCache, true, HartsyInferencePermissions.PermAdminHartsyInference);
         API.RegisterAPICall(HartsyInferenceListGpus, false, Permissions.ViewBackendsList);
         API.RegisterAPICall(HartsyInferenceLoxiEdit, true, HartsyInferencePermissions.PermUseHartsyInference);
+        API.RegisterAPICall(HartsyInferencePixRenderer, true, HartsyInferencePermissions.PermUseHartsyInference);
         API.RegisterAPICall(HartsyInferenceMetricDepth, false, HartsyInferencePermissions.PermUseHartsyInference);
         HartsyLogs.Init("Web API routes registered ('supported-archs', 'probe-model', 'model-features', 'model-defaults', 'image-inputs', 'list-pipelines', 'device-info', 'clear-cache', 'list-gpus', 'metric-depth').");
     }

@@ -32,6 +32,15 @@ public sealed class HostMemoryFailureTests
     }
 
     [Theory]
+    [InlineData(4096L, 4096L, "CPU weights and workspace exceed the configured 4 GiB RAM limit.")]
+    [InlineData(32768L, 0L, "No free RAM is available after other reservations.")]
+    public void DescribePreservesTheActualLimitOrFreeMemoryRefusal(long totalMiB, long availableMiB, string message)
+    {
+        string text = HostMemoryFailure.Describe(message, 5000L << 20, totalMiB << 20, availableMiB << 20);
+        Assert.Equal($"HartsyInference: {message}", text);
+    }
+
+    [Theory]
     [InlineData(0L, 100L)]
     [InlineData(100L, 0L)]
     [InlineData(0L, 0L)]
