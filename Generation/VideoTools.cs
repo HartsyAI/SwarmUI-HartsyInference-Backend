@@ -1,18 +1,22 @@
 using System;
 using System.IO;
-using HartsyInference.Core.Configuration;
-using HartsyInference.Video.Encoding;
+using System.Threading;
+using System.Threading.Tasks;
+using HartsyInference.Engine;
 
 namespace Hartsy.Extensions.HartsyInferenceBackend.Generation;
 
-/// <summary>Use the same server setting as the engine's ffprobe lookup, retaining Swarm's PATH and Comfy fallback.</summary>
+/// <summary>Supply Swarm's lazy Comfy lookup after Engine checks configuration and the service PATH.</summary>
 internal static class VideoTools
 {
-    internal static string ResolveFfmpeg(Lazy<string> swarm) => ResolveFfmpeg(swarm, EngineKnobs.FfmpegDir.Value);
+    internal static Task<FfmpegRuntime.Tools> ResolveAsync(Lazy<string> swarm, FfmpegRuntime.Operation operation,
+        string encoder, CancellationToken cancel) =>
+        FfmpegRuntime.EnsureAsync(operation, hostHint: () => HostPath(swarm.Value), encoder: encoder, cancel: cancel);
 
-    internal static string ResolveFfmpeg(Lazy<string> swarm, string directory)
+    internal static string HostPath(string command)
     {
-        string path = FfmpegLocator.Resolve("ffmpeg", directory);
-        return Path.IsPathFullyQualified(path) ? path : swarm.Value;
+        // Swarm returns a bare PATH command or a path relative to its own working directory.
+        if (string.IsNullOrWhiteSpace(command) || Path.GetFileName(command) == command) return null;
+        return Path.GetFullPath(command);
     }
 }
