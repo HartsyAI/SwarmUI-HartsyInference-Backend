@@ -20,6 +20,7 @@ public partial class HartsyInferenceBackend
         }
         try
         {
+            using var claim = ClaimDirectGeneration();
             if (_engine is null || !HasLoxi)
             {
                 return null;
