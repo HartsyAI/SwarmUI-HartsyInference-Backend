@@ -38,8 +38,8 @@ public static partial class HartsyInferenceWebAPI
         {
             if (string.IsNullOrWhiteSpace(prompt) || prompt.Length > 2048)
                 return Error("Describe the garment edit in up to 2,048 characters.");
-            if (frames < 1 || seed < 0)
-                return Error("Choose a positive frame count and a nonnegative seed.");
+            if (frames < 2 || seed < 0)
+                return Error("Choose at least two frames and a nonnegative seed.");
             if (raw["garments"] is not JArray { Count: >= 1 and <= 8 } garments ||
                 garments.Any(image => image.Type != JTokenType.String))
                 return Error("Choose one to eight garment images.");

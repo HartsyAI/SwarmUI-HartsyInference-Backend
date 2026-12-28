@@ -95,6 +95,9 @@ test('Clip tools follow capabilities, upload each file once and clear stale prev
     });
     const wear = page.locator('section').filter({ hasText: 'WearAct' });
     assert.equal(await wear.count(), 1);
+    const wearFrames = wear.locator('[name=frames]');
+    await wearFrames.fill('1');
+    assert.equal(await wearFrames.evaluate(input => input.validity.rangeUnderflow), true);
     await wear.locator('textarea').fill('Apply the blue jacket');
     await wear.locator('input[type=file]').first().setInputFiles([
         { name: 'front.png', mimeType: 'image/png', buffer: Buffer.from([1, 2]) },
@@ -104,7 +107,7 @@ test('Clip tools follow capabilities, upload each file once and clear stale prev
         name: 'driver.mp4', mimeType: 'video/mp4', buffer: Buffer.from([3, 4]),
     });
     await wear.locator('[name=size]').selectOption('long');
-    await wear.locator('[name=frames]').fill('10');
+    await wearFrames.fill('10');
     await wear.locator('button').click();
     await page.waitForFunction(() => calls.length === 5);
     assert.deepEqual(await page.evaluate(() => calls[4]), {
