@@ -45,7 +45,7 @@ public static partial class HartsyInferenceWebAPI
                 return Error("Choose one to eight garment images.");
             (int width, int height) = size switch
             {
-                "small" => (160, 288), "portrait" => (256, 448), "landscape" => (448, 256),
+                "long" => (192, 352), "portrait" => (256, 448), "landscape" => (448, 256),
                 _ => throw new ArgumentException("Choose a WearAct preview size."),
             };
             List<ImageData> references = new(garments.Count);

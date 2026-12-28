@@ -45,7 +45,7 @@ function hartsyClipEditor(id, title, route) {
                     : `<label>Size<select name="size">
                         <option value="portrait">Portrait · 256 × 448</option>
                         <option value="landscape">Landscape · 448 × 256</option>
-                        <option value="small">Draft · ${wear ? '160 × 288' : '144 × 256'}</option>
+                        ${wear ? '<option value="long">Long portrait · 192 × 352</option>' : '<option value="small">Draft · 144 × 256</option>'}
                     </select></label>`}
                     <label>Frames${pix ? '<input name="frames" type="number" min="2" max="161" value="121" required>'
                         : wear ? '<input name="frames" type="number" min="1" value="13" required>' : '<select name="frames"></select>'}</label>

@@ -103,13 +103,14 @@ test('Clip tools follow capabilities, upload each file once and clear stale prev
     await wear.locator('input[type=file]').last().setInputFiles({
         name: 'driver.mp4', mimeType: 'video/mp4', buffer: Buffer.from([3, 4]),
     });
+    await wear.locator('[name=size]').selectOption('long');
     await wear.locator('[name=frames]').fill('10');
     await wear.locator('button').click();
     await page.waitForFunction(() => calls.length === 5);
     assert.deepEqual(await page.evaluate(() => calls[4]), {
         route: 'HartsyInferenceWearAct',
         args: { garments: ['data:image/png;base64,AQI=', 'data:image/jpeg;base64,BQY='],
-            video: 'data:video/mp4;base64,AwQ=', prompt: 'Apply the blue jacket', size: 'portrait', frames: 10, seed: 43 },
+            video: 'data:video/mp4;base64,AwQ=', prompt: 'Apply the blue jacket', size: 'long', frames: 10, seed: 43 },
     });
     await page.evaluate(() => done({ success: true, video: 'data:video/mp4;base64,AwQ=', elapsed_seconds: 12,
         frames: 10, fps: 23.976, seed: 43 }));
