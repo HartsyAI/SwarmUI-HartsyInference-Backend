@@ -58,4 +58,27 @@ test('Loxi tool follows capabilities, uploads the selected files once and clears
     await page.evaluate(() => { currentBackendFeatureSet = []; featureSetChangers[0](); });
     assert.equal(await page.locator('#tools').inputValue(), '');
     assert.equal(await page.locator('#tools option').last().isDisabled(), true);
+
+    await page.evaluate(() => {
+        currentBackendFeatureSet.push('hartsy_pixrenderer');
+        featureSetChangers[0]();
+        featureSetChangers[0]();
+    });
+    const pix = page.locator('section').filter({ hasText: 'PixRenderer' });
+    assert.equal(await pix.count(), 1);
+    await pix.locator('textarea').fill('A moving orange ball');
+    await pix.locator('input[type=file]').last().setInputFiles({ name:'guide.mp4', mimeType:'video/mp4', buffer:Buffer.from([3,4]) });
+    await pix.locator('[name=schedule]').selectOption('fast');
+    await pix.locator('button').click();
+    await page.waitForFunction(() => calls.length === 3);
+    assert.deepEqual(await page.evaluate(() => calls[2]), {
+        route: 'HartsyInferencePixRenderer',
+        args: { prompt:'A moving orange ball', image:'', mode:'appearance', video:'data:video/mp4;base64,AwQ=',
+            strength:1, fast:true, frames:121, seed:42 },
+    });
+    await page.evaluate(() => done({ success:true, video:'data:video/mp4;base64,AwQ=', elapsed_seconds:45, frames:121, fps:24, seed:42 }));
+    await pix.locator('a').waitFor({ state:'visible' });
+    await pix.locator('textarea').fill('A new prompt');
+    assert.equal(await pix.locator('a').getAttribute('href'), null);
+    assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
 });

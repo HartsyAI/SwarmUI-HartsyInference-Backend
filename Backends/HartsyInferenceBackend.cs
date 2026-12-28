@@ -75,6 +75,12 @@ public partial class HartsyInferenceBackend : AbstractT2IBackend
         [ConfigComment("Local Loxi-Edit snapshot directory for offline character replacement. Leave blank to disable the editor. Requires FFmpeg and ffprobe.")]
         public string LoxiEditDirectory = "";
 
+        [ConfigComment("PixRenderer streaming snapshot root on this CUDA backend. Leave blank to disable PixRenderer.")]
+        public string PixRendererDirectory = "";
+
+        [ConfigComment("Full path to Wan's original BF16 umT5 encoder repacked as safetensors for PixRenderer.")]
+        public string PixRendererTextEncoder = "";
+
         [ConfigComment("Which GPU this backend runs on.\nTo use more than one GPU, add one backend per GPU.\nNot used when Compute Backend is CPU.")]
         [SettingsOptions(Impl = typeof(GpuChoices.MainGpuOptions))]
         public string GPU_ID = "0";
@@ -284,7 +290,14 @@ public partial class HartsyInferenceBackend : AbstractT2IBackend
         "hartsy_reference_size",
     ];
 
-    public override IEnumerable<string> SupportedFeatures => HasLoxi ? DeclaredFeatures.Append("hartsy_loxi") : DeclaredFeatures;
+    public override IEnumerable<string> SupportedFeatures
+    {
+        get
+        {
+            IEnumerable<string> features = HasLoxi ? DeclaredFeatures.Append("hartsy_loxi") : DeclaredFeatures;
+            return HasPixRenderer ? features.Append("hartsy_pixrenderer") : features;
+        }
+    }
 
     /// <summary>Bridges HartsyInference's logger into Swarm's log, so engine diagnostics (such as the OOM probe) reach the main log file. Idempotent.</summary>
     private static int _loggerWired = 0;
