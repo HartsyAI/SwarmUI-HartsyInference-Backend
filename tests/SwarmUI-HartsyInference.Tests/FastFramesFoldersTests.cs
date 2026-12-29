@@ -65,13 +65,23 @@ public sealed class FastFramesFoldersTests : IDisposable
     }
 
     [Fact]
-    public void AFolderHoldingAScannedFolderIsNotAddedSoNoFileIsListedTwice()
+    public void AFolderAlreadyScannedIsSkippedWithoutHidingItsSibling()
     {
-        // SDModelFolder pointing into FastFrames/fastframes-s already lists its files as 'kv_refiner.safetensors'; adding FastFrames
-        // would list the same file again as 'fastframes-s/kv_refiner.safetensors'.
+        // Swarm lists the S files without a prefix. L still needs the extra model provider.
         string s = Folder("Models/FastFrames/fastframes-s", "kv_refiner.safetensors");
+        Folder("Models/FastFrames/fastframes-l", "dit.safetensors");
+        string[] scanned = [Path.Combine(ModelRoot, "Stable-Diffusion"), s.Replace('\\', '/') + "/"];
 
-        Assert.Empty(FastFramesFolders.FoldersToScan([ModelRoot], [Path.Combine(ModelRoot, "Stable-Diffusion"), s], Directory.Exists, ignoreCase: true));
+        Assert.Equal("fastframes-l/dit.safetensors", Assert.Single(FastFramesFolders.Discover([ModelRoot], scanned)).Key);
+    }
+
+    [Fact]
+    public void ScanningABackupFolderDoesNotHideItsParent()
+    {
+        Folder("Models/FastFrames/fastframes-s", "framewise-2step.pt");
+        string backups = Folder("Models/FastFrames/fastframes-s/backups", "old.pt");
+
+        Assert.Equal("fastframes-s/framewise-2step.pt", Assert.Single(FastFramesFolders.Discover([ModelRoot], [backups])).Key);
     }
 
     [Fact]

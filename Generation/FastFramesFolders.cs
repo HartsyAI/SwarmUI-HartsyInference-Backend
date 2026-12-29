@@ -37,11 +37,8 @@ public static class FastFramesFolders
         return [.. roots.Select(r => Path.GetFullPath(Path.Combine(currentDirectory ?? "", r)))];
     }
 
-    /// <summary>The <see cref="FamilyFolder"/> folders to add to the scan: one per root that has it, in root order, skipping one that a
-    /// scanned folder already is or holds (a FastFrames folder copied into <c>Stable-Diffusion</c> stays listed once, by SwarmUI's own
-    /// scan) and one that holds a scanned folder (a ModelRoot or SDModelFolder entry pointing into <c>FastFrames/fastframes-s</c> already
-    /// lists those files, and adding the parent would list each twice, under two names). Calling it again after the folders were added
-    /// returns nothing.</summary>
+    /// <summary>Existing FastFrames roots that SwarmUI does not already scan in full, in model root order.
+    /// A path inside one catalog entry only covers that entry. Check those paths during discovery.</summary>
     /// <param name="modelRoots">The model roots, as absolute paths (<see cref="ModelRoots"/>).</param>
     /// <param name="scannedFolders">The folders the Stable-Diffusion list scans now.</param>
     /// <param name="directoryExists">Answers whether a folder exists.</param>
@@ -56,7 +53,7 @@ public static class FastFramesFolders
         foreach (string folder in FamilyFolders(modelRoots))
         {
             string key = Normalize(folder);
-            if (!directoryExists(folder) || scanned.Any(s => Within(key, s, comparison) || Within(s, key, comparison)))
+            if (!directoryExists(folder) || scanned.Any(s => Within(key, s, comparison)))
             {
                 continue;
             }
@@ -72,25 +69,36 @@ public static class FastFramesFolders
 
     /// <summary>Index catalog downloads by the relative name SwarmUI lists. Only use paths discovered on disk.
     /// A second root containing the same model cannot shadow the first.</summary>
-    public static Dictionary<string, string> Discover(IEnumerable<string> modelRoots, IEnumerable<string> scannedFolders)
+    public static Dictionary<string, string> Discover(IEnumerable<string> modelRoots, IEnumerable<string> scannedFolders,
+        Action<string, Exception> onError = null)
     {
+        StringComparer comparer = HostIgnoresCase ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal;
+        HashSet<string> scanned = new((scannedFolders ?? []).Where(s => !string.IsNullOrWhiteSpace(s)).Select(Normalize), comparer);
         Dictionary<string, string> files = [];
-        foreach (string family in FoldersToScan(modelRoots, scannedFolders, Directory.Exists, HostIgnoresCase))
+        foreach (string family in FoldersToScan(modelRoots, scanned, Directory.Exists, HostIgnoresCase))
         {
-            foreach (string directory in Directory.EnumerateDirectories(family))
+            foreach (string folder in ShortIds)
             {
-                string folder = Path.GetFileName(directory);
-                if (!ShortIds.Contains(folder, HostIgnoresCase ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal))
+                string directory = Path.Combine(family, folder);
+                if (scanned.Contains(Normalize(directory)) || !Directory.Exists(directory))
                 {
                     continue;
                 }
-                foreach (string path in Directory.EnumerateFiles(directory))
+                try
                 {
-                    string file = Path.GetFileName(path);
-                    if (!file.StartsWith('.') && Path.GetExtension(file) is ".pt" or ".safetensors" or ".sft")
+                    foreach (string path in Directory.EnumerateFiles(directory))
                     {
-                        files.TryAdd($"{folder}/{file}", path);
+                        string file = Path.GetFileName(path);
+                        if (!file.StartsWith('.') && Path.GetExtension(file) is ".pt" or ".safetensors" or ".sft")
+                        {
+                            files.TryAdd($"{folder}/{file}", path);
+                        }
                     }
+                }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                {
+                    // A catalog may disappear between the existence check and enumeration.
+                    onError?.Invoke(directory, ex);
                 }
             }
         }

@@ -40,7 +40,8 @@ internal static class FastFramesModels
                 T2IModelHandler handler = Program.T2IModelSets["Stable-Diffusion"];
                 IReadOnlyList<string> roots = FastFramesFolders.ModelRoots(Program.ServerSettings.Paths.ModelRoot, Environment.CurrentDirectory);
                 T2IModelClass modelClass = T2IModelClassSorter.ModelClasses[FastFramesGenerator.CompatClassId];
-                foreach ((string name, string path) in FastFramesFolders.Discover(roots, handler.FolderPaths))
+                foreach ((string name, string path) in FastFramesFolders.Discover(roots, handler.FolderPaths,
+                    (directory, error) => HartsyLogs.Warning($"Could not list FastFrames folder '{directory}': {error.Message}")))
                 {
                     next[name] = new T2IModel(handler, Path.GetDirectoryName(Path.GetDirectoryName(path)), path, name)
                     {

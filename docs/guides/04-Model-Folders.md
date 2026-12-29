@@ -51,7 +51,7 @@ FastFrames (Apple, text-to-video) is a folder of three files: the generator (`fr
 
 Details of the added folder:
 
-- It is added only when it exists, once per model root (an empty ModelRoot setting is SwarmUI's `Models`). It is not added when a scanned folder already holds it (a FastFrames folder copied into `Stable-Diffusion`), or when a scanned folder lies inside it (an SDModelFolder entry pointing into `FastFrames/fastframes-s`, which would otherwise list each file twice). Folder names compare ignoring case on Windows and macOS only.
+- The provider checks each model root for the two catalog folders. It skips files already covered by SwarmUI's scan paths. For example, if `SDModelFolder` includes `FastFrames/fastframes-s`, SwarmUI lists the S files and the provider still lists L. An empty `ModelRoot` defaults to `Models`.
 - The backend uses SwarmUI's extra model provider registry. It lists the generator and companion files in the two catalog folders on startup, refresh, and model path changes. Removing a catalog folder removes those entries on refresh.
 - **Utilities > Pickle To Safetensors** only scans SwarmUI's configured model folders. Keep FastFrames under its default sibling folder to protect the S generator. If you manually include FastFrames in those scan paths or copy it into `Stable-Diffusion`, avoid running the converter on that set. It moves `framewise-2step.pt` into `backups/` and writes an unusable checkpoint.
 
