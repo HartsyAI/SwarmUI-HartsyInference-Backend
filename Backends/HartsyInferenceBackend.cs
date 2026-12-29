@@ -24,7 +24,6 @@ using HartsyInference.Cuda;
 using HartsyInference.Engine;
 using HartsyInference.Engine.Audio;
 using HartsyInference.Engine.Catalog;
-using HartsyInference.Engine.Dispatch;
 using HartsyInference.Engine.Planning;
 using HartsyInference.Engine.Planning.Memory;
 using HartsyInference.Engine.Recipes;
@@ -42,6 +41,8 @@ using EngineH3Recipe = HartsyInference.Engine.Recipes.Video.MiniMaxH3Recipe;
 using AudioModelCache = HartsyInference.Audio.Cache.AudioModelCache;
 
 namespace Hartsy.Extensions.HartsyInferenceBackend.Backends;
+
+using ModelSpec = global::HartsyInference.Engine.Dispatch.ModelSpec;
 
 /// <summary>SwarmUI backend that runs inference in-process through <c>HartsyInference.Engine</c>.
 ///

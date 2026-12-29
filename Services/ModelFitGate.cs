@@ -3,7 +3,6 @@ using System.Collections.Immutable;
 using System.Runtime.CompilerServices;
 using Hartsy.Extensions.HartsyInferenceBackend.Generation;
 using HartsyInference.Core.Memory.Vram;
-using HartsyInference.Engine.Dispatch;
 using HartsyInference.Engine.Planning;
 using HartsyInference.Engine.Planning.Memory;
 using SwarmUI.Backends;
@@ -14,6 +13,8 @@ using SwarmUI.Utils;
 using SiBackend = Hartsy.Extensions.HartsyInferenceBackend.Backends.HartsyInferenceBackend;
 
 namespace Hartsy.Extensions.HartsyInferenceBackend.Services;
+
+using ModelSpec = global::HartsyInference.Engine.Dispatch.ModelSpec;
 
 /// <summary>Routes each generation to a GPU its model fits on. SwarmUI's scheduler picks backends by load and loaded
 /// model only; this gives it the missing memory dimension through the one hook it offers, the backend filter.</summary>

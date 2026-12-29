@@ -2,10 +2,11 @@ using Newtonsoft.Json.Linq;
 using SwarmUI.Text2Image;
 using HartsyInference.Engine;
 using HartsyInference.Engine.Catalog;
-using HartsyInference.Engine.Dispatch;
 using HartsyInference.Engine.Recipes;
 
 namespace Hartsy.Extensions.HartsyInferenceBackend.Generation;
+
+using ModelSpec = global::HartsyInference.Engine.Dispatch.ModelSpec;
 
 /// <summary>What images a model takes as input: how many, in which modes, whether one is required, and whether a mask or end frame applies. Feeds the <c>HartsyInferenceGetImageInputs</c> route and this backend's image refusals.</summary>
 /// <remarks>Every number comes from the engine's recipe descriptors (<see cref="ModelSupport.Describe"/>), so a Qwen-Image

@@ -8,12 +8,13 @@ using SwarmUI.Text2Image;
 using SwarmUI.Utils;
 using HartsyInference.Engine;
 using HartsyInference.Engine.Catalog;
-using HartsyInference.Engine.Dispatch;
 using HartsyInference.Engine.Recipes;
 using HartsyInference.ModelAssets.CheckpointConverters;
 using HartsyInference.ModelAssets.SafeTensors;
 
 namespace Hartsy.Extensions.HartsyInferenceBackend.Generation;
+
+using ModelSpec = global::HartsyInference.Engine.Dispatch.ModelSpec;
 
 /// <summary>Translates SwarmUI's <c>T2IModel.ModelClass.CompatClass.ID</c> into the <c>HartsyInference.Engine</c> family id and modality.
 /// <para>The Engine owns detection, recipe construction, caching and generation. Whether a family is drivable is asked of <see cref="RecipeRegistry"/> and <see cref="VideoRecipeRegistry"/> at call time, never hard-coded here.</para></summary>

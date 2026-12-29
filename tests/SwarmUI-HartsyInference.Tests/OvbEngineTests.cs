@@ -7,7 +7,6 @@ using System.Threading.Tasks;
 using Hartsy.Extensions.HartsyInferenceBackend.Generation;
 using HartsyInference.Engine;
 using HartsyInference.Engine.Catalog;
-using HartsyInference.Engine.Dispatch;
 using HartsyInference.Engine.Features;
 using HartsyInference.Engine.Recipes;
 using HartsyInference.Engine.Recipes.Image;
@@ -20,6 +19,8 @@ using HartsyInference.Engine.Vision.OpenVisionBanana;
 using Xunit;
 
 namespace Hartsy.Extensions.HartsyInferenceBackend.Tests;
+
+using ModelSpec = global::HartsyInference.Engine.Dispatch.ModelSpec;
 
 /// <summary>What the published engine does with the spec and requests the extension builds for Open Vision Banana. No weights and
 /// no device: the descriptor is read from the recipe catalog, and the task runs against a stand-in image generator.</summary>

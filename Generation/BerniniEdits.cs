@@ -1,11 +1,12 @@
 using System;
 using System.Threading;
 using System.Threading.Tasks;
-using HartsyInference.Engine.Dispatch;
 using HartsyInference.Engine.Requests;
 using HartsyInference.Engine.Services;
 
 namespace Hartsy.Extensions.HartsyInferenceBackend.Generation;
+
+using ModelSpec = global::HartsyInference.Engine.Dispatch.ModelSpec;
 
 /// <summary>Bind the optional range editor once, so hosts on older engine packages keep ordinary video generation.</summary>
 internal static class BerniniEdits
