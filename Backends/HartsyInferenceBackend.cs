@@ -213,17 +213,33 @@ public partial class HartsyInferenceBackend : AbstractT2IBackend
             bool ok = Guard(() => BackendFactory.ProbeCuda(), "CUDA probe");
             if (!ok)
             {
-                // A machine without NVIDIA devices is expected to use Vulkan or CPU. A detected card
-                // that fails its computation (or a topology probe that failed) still needs a visible reason.
-                if (Guard(() => CudaTopology.Probe(), "CUDA topology probe") is { Count: 0 })
+                string why = Guard(() => BackendFactory.CudaProbeFailureReason, "CUDA probe reason") ?? "no reason reported";
+                if (Guard(NoCudaDevices, "CUDA device count"))
                 {
-                    HartsyLogs.Debug("ComputeBackend dropdown: no CUDA devices detected.");
+                    HartsyLogs.Debug($"ComputeBackend dropdown: no CUDA devices detected. Probe: {why}");
                     return false;
                 }
-                string why = Guard(() => BackendFactory.CudaProbeFailureReason, "CUDA probe reason") ?? "no reason reported";
                 HartsyLogs.Warning($"ComputeBackend dropdown: excluding 'cuda': {why}");
             }
             return ok;
+        }
+
+        /// <summary>Check the driver directly. The topology list is also empty when cuBLAS or context creation fails on a real card.</summary>
+        private static bool NoCudaDevices()
+        {
+            try
+            {
+                return CudaContext.GetDeviceCount() == 0;
+            }
+            catch (CudaException ex) when (ex.ErrorCode == 100) // CUDA_ERROR_NO_DEVICE from cuInit.
+            {
+                return true;
+            }
+            catch (DllNotFoundException)
+            {
+                // A missing CUDA driver is expected on CPU-only machines. Keep the warning if Swarm sees a card.
+                return NvidiaUtil.QueryNvidia() is not { Length: > 0 };
+            }
         }
 
         /// <summary>Says what Auto resolves to here, and names the CUDA card from the engine's <see cref="CudaTopology"/>, which is in CUDA ordinal order.</summary>
