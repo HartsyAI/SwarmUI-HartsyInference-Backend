@@ -729,6 +729,10 @@ public static class ModelSupport
         {
             familyId = MiniMaxMusicFamily(model, input);
         }
+        if (familyId == "fastframes")
+        {
+            model = FastFramesModels.Resolve(model);
+        }
         string localPath = model.RawFilePath;
         if (familyId == LongCatVideoResolver.FamilyId && LongCatVideoResolver.IsDitFile(model.RawFilePath))
         {

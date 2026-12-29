@@ -8,6 +8,7 @@ using SwarmUI.Backends;
 using SwarmUI.Core;
 using SwarmUI.Media;
 using SwarmUI.Utils;
+using SwarmUI.WebAPI;
 using SiBackend = Hartsy.Extensions.HartsyInferenceBackend.Backends.HartsyInferenceBackend;
 using Image = SwarmUI.Utils.Image;
 
@@ -15,8 +16,16 @@ namespace Hartsy.Extensions.HartsyInferenceBackend.WebAPI;
 
 public static partial class HartsyInferenceWebAPI
 {
-    public static async Task<JObject> HartsyInferencePixRenderer(Session session, string prompt, string video,
-        string image = "", string mode = "appearance", int frames = 121, int seed = 42, double strength = 1, bool fast = false)
+    [API.APIDescription("Renders a PixRenderer video from a structure clip, prompt and optional reference. Requires image generation permission and a configured CUDA backend.", PreviewOutput)]
+    public static async Task<JObject> HartsyInferencePixRenderer(Session session,
+        [API.APIParameter("Describe the result in 1 to 2,048 characters.")] string prompt,
+        [API.APIParameter(PreviewClipInput)] string video,
+        [API.APIParameter("Optional 1280×704 PNG or JPEG reference as a base64 data URL, up to 8 MiB decoded.")] string image = "",
+        [API.APIParameter("Use appearance to guide the look or first to set the first frame.")] string mode = "appearance",
+        [API.APIParameter("Render the first 2 to 161 frames. The clip must contain the requested count.")] int frames = 121,
+        [API.APIParameter("Nonnegative generation seed.")] int seed = 42,
+        [API.APIParameter("Structure strength from 0.25 to 1.")] double strength = 1,
+        [API.APIParameter("Enable PixRenderer fast mode.")] bool fast = false)
     {
         static JObject Error(string text) => new() { ["success"] = false, ["error"] = text };
         if (!session.User.HasPermission(Permissions.BasicImageGeneration))

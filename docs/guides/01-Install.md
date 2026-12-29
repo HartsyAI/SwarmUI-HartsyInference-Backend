@@ -53,6 +53,10 @@ git pull
 
 SwarmUI rebuilds the extension on the next start when the repository's commit changes. You can also use the **Update** button in **Server** > **Extensions**.
 
+## If NuGet cannot find a matching engine package
+
+If a build reports `NU1102` because a new HartsyInference release is missing a matching package such as `HartsyInference.Cuda`, retry after NuGet finishes indexing. To recover sooner, set `HartsyInferenceVersion` in the shell that launches SwarmUI to a complete release, including brackets (for example, `$env:HartsyInferenceVersion = '[2.0.0-alpha.574]'` in PowerShell). Unset it afterward to resume automatic updates on the next extension rebuild.
+
 ## Two backends with similar names
 
 SwarmUI also has an **LLM: Local (HartsyInference GGUF)** backend. It belongs to the LLM Assistant extension, not to this extension. The image, video, and music backend described in these guides is **HartsyInference (Pure C# Inference)**.

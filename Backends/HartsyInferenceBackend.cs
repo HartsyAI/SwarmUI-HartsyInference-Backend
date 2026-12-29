@@ -213,11 +213,33 @@ public partial class HartsyInferenceBackend : AbstractT2IBackend
             bool ok = Guard(() => BackendFactory.ProbeCuda(), "CUDA probe");
             if (!ok)
             {
-                // Warning, not Debug: hiding an option the user would otherwise expect deserves a visible reason.
                 string why = Guard(() => BackendFactory.CudaProbeFailureReason, "CUDA probe reason") ?? "no reason reported";
+                if (Guard(NoCudaDevices, "CUDA device count"))
+                {
+                    HartsyLogs.Debug($"ComputeBackend dropdown: no CUDA devices detected. Probe: {why}");
+                    return false;
+                }
                 HartsyLogs.Warning($"ComputeBackend dropdown: excluding 'cuda': {why}");
             }
             return ok;
+        }
+
+        /// <summary>Check the driver directly. The topology list is also empty when cuBLAS or context creation fails on a real card.</summary>
+        private static bool NoCudaDevices()
+        {
+            try
+            {
+                return CudaContext.GetDeviceCount() == 0;
+            }
+            catch (CudaException ex) when (ex.ErrorCode == 100) // CUDA_ERROR_NO_DEVICE from cuInit.
+            {
+                return true;
+            }
+            catch (DllNotFoundException)
+            {
+                // A missing CUDA driver is expected on CPU-only machines. Keep the warning if Swarm sees a card.
+                return NvidiaUtil.QueryNvidia() is not { Length: > 0 };
+            }
         }
 
         /// <summary>Says what Auto resolves to here, and names the CUDA card from the engine's <see cref="CudaTopology"/>, which is in CUDA ordinal order.</summary>
@@ -396,7 +418,7 @@ public partial class HartsyInferenceBackend : AbstractT2IBackend
             int? vaeOrdinal = BackendMemory.SecondaryOrdinal(nameof(Settings.VaeGpuId), Settings?.VaeGpuId);
             int? cfgOrdinal = BackendMemory.SecondaryOrdinal(nameof(Settings.CfgParallelGpuId), Settings?.CfgParallelGpuId);
             int? shardOrdinal = BackendMemory.SecondaryOrdinal(nameof(Settings.DitShardGpuId), Settings?.DitShardGpuId);
-            VramPolicy? vramPolicy = ParseVramSetting(Settings?.LowVram);
+            VramPolicy vramPolicy = ParseVramSetting(Settings?.LowVram);
             MemoryPolicy memory = ConfiguredMemory();
 
             // Kernels live in the extension's output dir. BackendFactory resolves them beside the engine assemblies,
@@ -458,7 +480,7 @@ public partial class HartsyInferenceBackend : AbstractT2IBackend
             string cfgParallelSelector = BackendMemory.CudaSecondary(engineSelector, cfgOrdinal);
             string ditShardSelector = BackendMemory.CudaSecondary(engineSelector, shardOrdinal);
             bool enableDitSharding = ditShardSelector is not null;
-            PlacementConfig? placement = null;
+            PlacementConfig placement = null;
             if (teSelector is not null || vaeSelector is not null || cfgParallelSelector is not null || ditShardSelector is not null)
             {
                 if (teSelector is not null)
@@ -682,7 +704,7 @@ public partial class HartsyInferenceBackend : AbstractT2IBackend
     /// <summary>Maps the backend's VRAM setting to the engine's per-backend policy, so backends on different cards keep their own.</summary>
     /// <remarks>The older <c>auto</c>/<c>on</c>/<c>off</c> spellings still load from a saved <c>Backends.fds</c>: <c>on</c> is Aggressive and <c>off</c> is Performance.
     /// Auto returns null, so the backend inherits the environment's policy.</remarks>
-    private static VramPolicy? ParseVramSetting(string mode)
+    private static VramPolicy ParseVramSetting(string mode)
     {
         string normalized = string.IsNullOrWhiteSpace(mode) ? "auto" : mode.Trim().ToLowerInvariant();
         VramTier? tier = normalized switch

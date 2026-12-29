@@ -9,6 +9,7 @@ using SwarmUI.Backends;
 using SwarmUI.Core;
 using SwarmUI.Media;
 using SwarmUI.Utils;
+using SwarmUI.WebAPI;
 using SiBackend = Hartsy.Extensions.HartsyInferenceBackend.Backends.HartsyInferenceBackend;
 using Image = SwarmUI.Utils.Image;
 
@@ -17,8 +18,14 @@ namespace Hartsy.Extensions.HartsyInferenceBackend.WebAPI;
 public static partial class HartsyInferenceWebAPI
 {
     /// <summary>Edit a short driving clip with the server's configured WearAct checkpoint.</summary>
-    public static async Task<JObject> HartsyInferenceWearAct(Session session, JObject raw, string video,
-        string prompt, string size = "portrait", int frames = 13, int seed = 43)
+    [API.APIDescription("Edits a driving clip using garment images and a prompt. Requires image generation permission and a configured WearAct CUDA backend.", PreviewOutput)]
+    public static async Task<JObject> HartsyInferenceWearAct(Session session,
+        [API.APIParameter("Swarm supplies the request body here. Send garments at the top level as 1 to 8 PNG or JPEG base64 data URLs, up to 8 MiB decoded each and 16 megapixels total.")] JObject raw,
+        [API.APIParameter(PreviewClipInput)] string video,
+        [API.APIParameter("Describe the garment edit in 1 to 2,048 characters.")] string prompt,
+        [API.APIParameter("Preview size in pixels. Choose long (192×352), portrait (256×448) or landscape (448×256).")] string size = "portrait",
+        [API.APIParameter("Number of frames to generate, at least 2.")] int frames = 13,
+        [API.APIParameter("Nonnegative generation seed.")] int seed = 43)
     {
         static JObject Error(string text) => new() { ["success"] = false, ["error"] = text };
         if (!session.User.HasPermission(Permissions.BasicImageGeneration))

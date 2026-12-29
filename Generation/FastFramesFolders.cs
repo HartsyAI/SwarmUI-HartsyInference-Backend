@@ -8,8 +8,8 @@ namespace Hartsy.Extensions.HartsyInferenceBackend.Generation;
 /// <summary>Where SwarmUI finds FastFrames, and how its short names resolve.
 /// <para>The engine's catalog downloads FastFrames to <c>&lt;ModelRoot&gt;/FastFrames/fastframes-s</c> and <c>.../fastframes-l</c>
 /// (<c>ModelCatalog</c> TargetSubdir). The engine's models root is SwarmUI's model root, so the download lands beside
-/// <c>Stable-Diffusion</c>, which is outside every folder SwarmUI scans. The backend adds the <c>FastFrames</c> folder to the
-/// Stable-Diffusion list's folders, by the rules here.</para>
+/// <c>Stable-Diffusion</c>, which is outside every folder SwarmUI scans. The extra model provider discovers these downloads
+/// without adding the folder to the host's bulk conversion paths.</para>
 /// <para>No SwarmUI types here, so the test project compiles this file alone.</para></summary>
 public static class FastFramesFolders
 {
@@ -37,11 +37,8 @@ public static class FastFramesFolders
         return [.. roots.Select(r => Path.GetFullPath(Path.Combine(currentDirectory ?? "", r)))];
     }
 
-    /// <summary>The <see cref="FamilyFolder"/> folders to add to the scan: one per root that has it, in root order, skipping one that a
-    /// scanned folder already is or holds (a FastFrames folder copied into <c>Stable-Diffusion</c> stays listed once, by SwarmUI's own
-    /// scan) and one that holds a scanned folder (a ModelRoot or SDModelFolder entry pointing into <c>FastFrames/fastframes-s</c> already
-    /// lists those files, and adding the parent would list each twice, under two names). Calling it again after the folders were added
-    /// returns nothing.</summary>
+    /// <summary>Existing FastFrames roots that SwarmUI does not already scan in full, in model root order.
+    /// A path inside one catalog entry only covers that entry. Check those paths during discovery.</summary>
     /// <param name="modelRoots">The model roots, as absolute paths (<see cref="ModelRoots"/>).</param>
     /// <param name="scannedFolders">The folders the Stable-Diffusion list scans now.</param>
     /// <param name="directoryExists">Answers whether a folder exists.</param>
@@ -56,7 +53,7 @@ public static class FastFramesFolders
         foreach (string folder in FamilyFolders(modelRoots))
         {
             string key = Normalize(folder);
-            if (!directoryExists(folder) || scanned.Any(s => Within(key, s, comparison) || Within(s, key, comparison)))
+            if (!directoryExists(folder) || scanned.Any(s => Within(key, s, comparison)))
             {
                 continue;
             }
@@ -70,39 +67,42 @@ public static class FastFramesFolders
     public static IEnumerable<string> FamilyFolders(IEnumerable<string> modelRoots) =>
         (modelRoots ?? []).Where(r => !string.IsNullOrWhiteSpace(r)).Select(r => Path.GetFullPath(Path.Combine(r.Trim(), FamilyFolder)));
 
-    /// <summary>Serialises <see cref="AddTo"/>: SwarmUI fires the model refresh event from background threads too (other extensions
-    /// refresh without SwarmUI's refresh lock), and two overlapping calls must not both add the folder.</summary>
-    private static readonly object Gate = new();
-
-    /// <summary>Adds the folders <see cref="FoldersToScan"/> picks to a folder list read through <paramref name="get"/> and written through
-    /// <paramref name="set"/>, under one lock, deciding from the list as it is at that moment. Returns the folders added (none when
-    /// another call already added them).</summary>
-    public static IReadOnlyList<string> AddTo(Func<string[]> get, Action<string[]> set, IEnumerable<string> modelRoots,
-        Func<string, bool> directoryExists, bool ignoreCase)
+    /// <summary>Index catalog downloads by the relative name SwarmUI lists. Only use paths discovered on disk.
+    /// A second root containing the same model cannot shadow the first.</summary>
+    public static Dictionary<string, string> Discover(IEnumerable<string> modelRoots, IEnumerable<string> scannedFolders,
+        Action<string, Exception> onError = null)
     {
-        ArgumentNullException.ThrowIfNull(get);
-        ArgumentNullException.ThrowIfNull(set);
-        lock (Gate)
+        StringComparer comparer = HostIgnoresCase ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal;
+        HashSet<string> scanned = new((scannedFolders ?? []).Where(s => !string.IsNullOrWhiteSpace(s)).Select(Normalize), comparer);
+        Dictionary<string, string> files = [];
+        foreach (string family in FoldersToScan(modelRoots, scanned, Directory.Exists, HostIgnoresCase))
         {
-            string[] current = get() ?? [];
-            IReadOnlyList<string> add = FoldersToScan(modelRoots, current, directoryExists, ignoreCase);
-            if (add.Count > 0)
+            foreach (string folder in ShortIds)
             {
-                set([.. current, .. add]);
+                string directory = Path.Combine(family, folder);
+                if (scanned.Contains(Normalize(directory)) || !Directory.Exists(directory))
+                {
+                    continue;
+                }
+                try
+                {
+                    foreach (string path in Directory.EnumerateFiles(directory))
+                    {
+                        string file = Path.GetFileName(path);
+                        if (!file.StartsWith('.') && Path.GetExtension(file) is ".pt" or ".safetensors" or ".sft")
+                        {
+                            files.TryAdd($"{folder}/{file}", path);
+                        }
+                    }
+                }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                {
+                    // A catalog may disappear between the existence check and enumeration.
+                    onError?.Invoke(directory, ex);
+                }
             }
-            return add;
         }
-    }
-
-    /// <summary>The folders SwarmUI's pickle-to-safetensors utility may convert: every scanned folder except a FastFrames folder of a
-    /// model root. That utility converts every <c>.pt</c> under a folder and moves the original into <c>backups/</c>; for the S
-    /// generator it would write an empty <c>framewise-2step.safetensors</c> (the pickle holds dicts, which the script drops) and move
-    /// <c>framewise-2step.pt</c> away, after which FastFrames S cannot run.</summary>
-    public static IReadOnlyList<string> ConvertibleFolders(IEnumerable<string> scannedFolders, IEnumerable<string> modelRoots, bool ignoreCase)
-    {
-        StringComparison comparison = ignoreCase ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
-        List<string> family = [.. FamilyFolders(modelRoots).Select(Normalize)];
-        return [.. (scannedFolders ?? []).Where(f => !string.IsNullOrWhiteSpace(f) && !family.Any(x => string.Equals(Normalize(f), x, comparison)))];
+        return files;
     }
 
     /// <summary>What a FastFrames short id names in SwarmUI's model list: <see cref="Model"/> when it names one folder, else
