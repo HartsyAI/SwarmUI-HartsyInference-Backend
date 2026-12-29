@@ -6,6 +6,7 @@
         <Nullable>disable</Nullable>
         <ImplicitUsings>disable</ImplicitUsings>
         <RestoreSources>https://api.nuget.org/v3/index.json</RestoreSources>
+        <HartsyInferenceVersion Condition="'$(HartsyInferenceVersion)' == ''">*-*</HartsyInferenceVersion>
     </PropertyGroup>
     <PropertyGroup>
         <!-- Same engine switch as the extension project: -p:UseLocalHartsy=true -p:HartsyRepo=<engine worktree>, after building the engine CLI in Release. -->
@@ -20,7 +21,7 @@
     </ItemGroup>
     <!-- The engine, for the tests that ask it what it does with the specs and requests the extension builds. Same floating reference and feed as the extension. -->
     <ItemGroup Condition="'$(UseLocalHartsy)' != 'true'">
-        <PackageReference Include="HartsyInference" Version="*-*" />
+        <PackageReference Include="HartsyInference" Version="$(HartsyInferenceVersion)" />
     </ItemGroup>
     <ItemGroup Condition="'$(UseLocalHartsy)' == 'true'">
         <Reference Include="HartsyInference.Engine"><HintPath>$(HartsyLocalBin)/HartsyInference.Engine.dll</HintPath></Reference>

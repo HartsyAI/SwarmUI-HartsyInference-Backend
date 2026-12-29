@@ -6,15 +6,9 @@
         <!-- Required by the ControlNet annotators / Wan-Animate preprocessors (Generation/*Preprocessor.cs,
              ControlVideoDecoder); they fill tensor storage through byte*/float* without a managed copy. -->
         <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
-        <!-- Make the floating HartsyInference 'alpha.*' reference (below) ACTUALLY resolve to the
-             latest published version on every build. Without this, NuGet serves the flat-container
-             version index from its local HTTP cache (~30 min TTL), so a freshly-published alpha.N
-             stays invisible and the build silently sticks on a stale cached version. SwarmUI's
-             ExtensionsManager.BuildExtension runs a plain `dotnet build` (implicit restore, with no
-             cache-bypassing flag), so we force the live feed query here at the project level.
-             Trade-off: extension builds now require network access to nuget.org (no offline restore
-             of a NEW floating version; already-resolved versions in the global-packages folder are
-             unaffected). Pin Version below to a specific alpha.N if you ever need an offline build. -->
+        <!-- Keep automatic updates. During a partial publication, the same environment override as
+             LLMAssistant selects a complete release for SwarmUI's startup build and the tests. -->
+        <HartsyInferenceVersion Condition="'$(HartsyInferenceVersion)' == ''">*-*</HartsyInferenceVersion>
         <RestoreNoHttpCache>true</RestoreNoHttpCache>
         <!-- The engine version floats (see the HartsyInference reference below); a floating version must never resolve
              to a locally packed build from another feed, so this project restores from nuget.org alone. -->
@@ -52,11 +46,7 @@
          (→ Ptx/) and Vulkan SPIR-V (→ Spirv/) kernels into our output, exactly where the backend
          resolves them next to the extension DLL. https://www.nuget.org/packages/HartsyInference -->
     <ItemGroup Condition="'$(UseLocalHartsy)' != 'true'">
-        <!-- Always the newest engine published on nuget.org: SwarmUI rebuilds this extension at startup, and
-             RestoreNoHttpCache makes each restore ask nuget.org again. RestoreSources keeps that lookup on nuget.org, so a
-             developer's local feed of alpha.N-local.M packs, which NuGet ranks above the published alpha.N, is never
-             picked up (that is what broke every extension build on 2026-10-07 under the old floating alpha.*). -->
-        <PackageReference Include="HartsyInference" Version="*-*" />
+        <PackageReference Include="HartsyInference" Version="$(HartsyInferenceVersion)" />
     </ItemGroup>
 
     <!-- LOCAL ENGINE: prebuilt DLLs from the HartsyInference Cli bin (its full runtime closure). Referenced
