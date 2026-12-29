@@ -326,11 +326,12 @@ public static partial class HartsyInferenceWebAPI
             }
             model = shortName.Model is null ? null : handler.GetModel(shortName.Model);
         }
-        if (model is null)
+        if (model is null || !session.User.IsAllowedModel(model.Name))
         {
             error = new JObject { ["success"] = false, ["error"] = $"Model '{modelName}' not found." };
             return false;
         }
+        model = FastFramesModels.Resolve(model);
         return true;
     }
 

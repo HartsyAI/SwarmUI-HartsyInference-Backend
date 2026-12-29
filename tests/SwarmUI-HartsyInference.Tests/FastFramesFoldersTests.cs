@@ -2,7 +2,6 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
-using System.Threading.Tasks;
 using Hartsy.Extensions.HartsyInferenceBackend.Generation;
 using Xunit;
 
@@ -123,25 +122,33 @@ public sealed class FastFramesFoldersTests : IDisposable
     }
 
     [Fact]
-    public void OverlappingAddsLeaveTheFolderInTheListOnce()
+    public void CatalogDiscoveryKeepsTheGeneratorOutsideBulkConversionPaths()
     {
-        // SwarmUI's refresh event is fired from background threads too; each call decides from the list as it is under the lock.
-        Folder("Models/FastFrames/fastframes-s", "kv_refiner.safetensors");
-        string[] paths = [Path.Combine(ModelRoot, "Stable-Diffusion")];
+        string dir = Folder("Models/FastFrames/fastframes-s", "framewise-2step.pt", "pixel_decoder.safetensors", "notes.txt", ".hidden.pt");
+        Folder("Models/FastFrames/fastframes-s/backups", "framewise-2step.pt");
+        Folder("Models/FastFrames/other", "unused.safetensors");
+        string sd = Path.Combine(ModelRoot, "Stable-Diffusion");
+        string[] conversionPaths = [sd];
 
-        Parallel.For(0, 64, _ => FastFramesFolders.AddTo(() => paths, p => paths = p, [ModelRoot], Directory.Exists, ignoreCase: true));
+        Dictionary<string, string> models = FastFramesFolders.Discover([ModelRoot], conversionPaths);
 
-        Assert.Equal([Path.Combine(ModelRoot, "Stable-Diffusion"), Family], paths);
-        Assert.Empty(FastFramesFolders.AddTo(() => paths, p => paths = p, [ModelRoot], Directory.Exists, ignoreCase: true));
+        Assert.Equal([sd], conversionPaths);
+        Assert.Equal(2, models.Count);
+        Assert.Equal(Path.GetFullPath("framewise-2step.pt", dir), models["fastframes-s/framewise-2step.pt"]);
+        Assert.Contains("fastframes-s/pixel_decoder.safetensors", models.Keys);
+        Assert.Empty(FastFramesFolders.Discover([ModelRoot], [Family]));
     }
 
     [Fact]
-    public void ThePickleConverterSkipsTheFastFramesFolders()
+    public void DiscoveryRespectsRootOrderAndPicksUpChangesOnRefresh()
     {
-        // Its script would move framewise-2step.pt into backups/ and leave an empty framewise-2step.safetensors.
-        string sd = Path.Combine(ModelRoot, "Stable-Diffusion");
+        string first = Folder("Models/FastFrames/fastframes-l", "dit.safetensors");
+        string second = Folder("Other/FastFrames/fastframes-l", "dit.safetensors");
+        string[] roots = [ModelRoot, Path.Combine(root, "Other")];
 
-        Assert.Equal([sd], FastFramesFolders.ConvertibleFolders([sd, Family.Replace('\\', '/') + "/"], [ModelRoot], ignoreCase: true));
+        Assert.Equal(Path.GetFullPath("dit.safetensors", first), Assert.Single(FastFramesFolders.Discover(roots, [])).Value);
+        File.Delete(Path.Combine(first, "dit.safetensors"));
+        Assert.Equal(Path.GetFullPath("dit.safetensors", second), Assert.Single(FastFramesFolders.Discover(roots, [])).Value);
     }
 
     private static readonly string[] Listed =
