@@ -10,6 +10,7 @@ namespace Hartsy.Extensions.HartsyInferenceBackend.WebAPI;
 /// <summary>Whole-server queue visibility, summed over every session. Core's <c>GetCurrentStatus</c> is per session.</summary>
 /// <remarks>A caller such as Hartsy's site gives each Discord run its own session, so core's per-session status cannot
 /// show queue position or whether the server is saturated.</remarks>
+[API.APIClass("Server-wide generation queue and text-to-image backend activity.")]
 public static class HartsyQueueWebAPI
 {
     public static void Register()
@@ -20,6 +21,11 @@ public static class HartsyQueueWebAPI
 
     /// <summary>POST /API/HartsyGetQueueStatus - the whole server's queue, summed over every session, plus what each
     /// text-to-image backend is doing. Read-only; one pass over the live sessions.</summary>
+    [API.APIDescription("Sums the workload across all sessions and lists each text-to-image backend's status and usage limits.",
+        """
+        "waiting_gens": 0, "live_gens": 1, "loading_models": 0, "waiting_backends": 0, "active_sessions": 1,
+        "backends": [{ "id": 0, "type": "hartsyinference", "status": "running", "usages": 1, "max_usages": 1 }]
+        """)]
     public static async Task<JObject> HartsyGetQueueStatus(Session session)
     {
         await Task.CompletedTask;

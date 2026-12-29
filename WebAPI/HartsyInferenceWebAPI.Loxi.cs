@@ -9,6 +9,7 @@ using SwarmUI.Backends;
 using SwarmUI.Core;
 using SwarmUI.Media;
 using SwarmUI.Utils;
+using SwarmUI.WebAPI;
 using SiBackend = Hartsy.Extensions.HartsyInferenceBackend.Backends.HartsyInferenceBackend;
 using Image = SwarmUI.Utils.Image;
 
@@ -17,8 +18,13 @@ namespace Hartsy.Extensions.HartsyInferenceBackend.WebAPI;
 public static partial class HartsyInferenceWebAPI
 {
     /// <summary>Generate a short offline preview using the server's configured snapshot. No caller-supplied paths.</summary>
-    public static async Task<JObject> HartsyInferenceLoxiEdit(Session session, string image, string video,
-        string size = "portrait", int frames = 9, int seed = 43)
+    [API.APIDescription("Creates a Loxi video preview from a portrait and a driving clip. Requires image generation permission and a configured Loxi backend.", PreviewOutput)]
+    public static async Task<JObject> HartsyInferenceLoxiEdit(Session session,
+        [API.APIParameter("Portrait as a PNG or JPEG base64 data URL, up to 8 MiB decoded and 16 megapixels.")] string image,
+        [API.APIParameter(PreviewClipInput)] string video,
+        [API.APIParameter("Preview size in pixels. Choose small (144×256), portrait (256×448) or landscape (448×256).")] string size = "portrait",
+        [API.APIParameter("Frame count from 5 to 45 in steps of 4.")] int frames = 9,
+        [API.APIParameter("Generation seed.")] int seed = 43)
     {
         static JObject Error(string text) => new() { ["success"] = false, ["error"] = text };
         if (!session.User.HasPermission(Permissions.BasicImageGeneration))

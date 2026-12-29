@@ -21,12 +21,23 @@ using GpuChoices = Hartsy.Extensions.HartsyInferenceBackend.Backends.GpuChoices;
 
 namespace Hartsy.Extensions.HartsyInferenceBackend.WebAPI;
 
-/// <summary>Admin and diagnostic HTTP routes for the HartsyInference backend. All are read-only except
-/// <see cref="HartsyInferenceClearCache"/>.</summary>
+/// <summary>Model discovery, inference, diagnostics and cache management for the HartsyInference backend.</summary>
 /// <remarks>No ComfyUI equivalent: the in-process backend answers "what will this model do?" and "what is resident?"
 /// directly. See docs/08-Web-API-Routes.md.</remarks>
+[API.APIClass("HartsyInference model support, generation previews, depth estimation and backend management.")]
 public static partial class HartsyInferenceWebAPI
 {
+    /// <summary>Model lookup shared by the checkpoint inspection routes.</summary>
+    private const string ModelNameInput = "A model name visible to this user in Stable-Diffusion, or an unambiguous FastFrames catalog ID.";
+
+    /// <summary>Input clip format shared by the video preview routes.</summary>
+    private const string PreviewClipInput = "MP4 or WebM clip as a base64 data URL, up to 32 MiB decoded.";
+
+    /// <summary>Successful response shared by the video preview routes.</summary>
+    private const string PreviewOutput = """
+        "success": true, "video": "data:video/mp4;base64,...", "frames": 13, "fps": 24, "seed": 43, "elapsed_seconds": 2.1
+        """;
+
     /// <summary>The engine's wire form of a <see cref="ModelDescriptor"/>: camelCase members and enums by name, as its HTTP API writes them.</summary>
     private static readonly JsonSerializerOptions DescriptorJson = new(JsonSerializerDefaults.Web)
     {
@@ -70,6 +81,12 @@ public static partial class HartsyInferenceWebAPI
     /// names <c>IsValidForThisBackend</c> refuses on, read from the engine's registries at call time. The gen-page script
     /// hides LoRAs, ControlNet, IP-Adapter, Refiner, Seamless Tiling, Variation Seed and inpainting on families without
     /// them, since core would otherwise offer them and refuse only after Generate.</remarks>
+    [API.APIDescription("Lists supported architectures, pending architectures with reasons, features, sampling choices and image input requirements.",
+        """
+        "success": true, "supported": ["..."], "pending": { "arch": "reason" },
+        "features": { "arch": ["..."] }, "sampling": { "arch": { "samplers": [], "schedulers": [] } },
+        "image_inputs": { "model_class": { ... } }
+        """)]
     public static async Task<JObject> HartsyInferenceGetSupportedArchs(Session session)
     {
         await Task.CompletedTask;
@@ -124,7 +141,14 @@ public static partial class HartsyInferenceWebAPI
     /// Pass <paramref name="model_name"/> for a concrete model (preferred: Wan and MiniMax-H3 narrow per checkpoint file),
     /// or <paramref name="arch_id"/> for a Swarm model class id such as <c>qwen-image-edit-plus</c>. A bare compat class
     /// id cannot tell Qwen-Image base from Edit, so it answers for base. The same limits drive this backend's refusals.</remarks>
-    public static async Task<JObject> HartsyInferenceGetImageInputs(Session session, string model_name = "", string arch_id = "")
+    [API.APIDescription("Describes input images, modes and limits for a checkpoint or architecture. Supply model_name or arch_id.",
+        """
+        "success": true, "model_name": null, "arch_id": "...", "compat_class": "...", "family": "...", "kind": "image",
+        "inputs": { "need": "optional", "modes": ["denoise"], "autoMode": "denoise", "maxImages": 1, "mask": true, "endFrame": false }
+        """)]
+    public static async Task<JObject> HartsyInferenceGetImageInputs(Session session,
+        [API.APIParameter(ModelNameInput + " Takes precedence over arch_id.")] string model_name = "",
+        [API.APIParameter("Swarm model class ID or compatibility class ID to use when model_name is empty.")] string arch_id = "")
     {
         await Task.CompletedTask;
         string modelClass;
@@ -234,7 +258,13 @@ public static partial class HartsyInferenceWebAPI
     /// variant the engine resolved it to and from what evidence. Checkpoints that share a compat class can differ
     /// (a base Qwen-Image has no reference editing; its Edit builds do; Wan-Animate takes a driving video), so the
     /// gen-page script asks this per selected model instead of trusting the per-class map.</summary>
-    public static async Task<JObject> HartsyInferenceGetModelFeatures(Session session, string model_name)
+    [API.APIDescription("Reports the selected checkpoint's features, resolved variant and special editing capabilities.",
+        """
+        "success": true, "model_name": "...", "features": ["..."], "bernini": false, "variant": null,
+        "variant_source": null, "ovb": false, "longcat_avatar": false
+        """)]
+    public static async Task<JObject> HartsyInferenceGetModelFeatures(Session session,
+        [API.APIParameter(ModelNameInput)] string model_name)
     {
         await Task.CompletedTask;
         if (!TryFindModel(session, model_name, out T2IModel model, out JObject error))
@@ -269,7 +299,12 @@ public static partial class HartsyInferenceWebAPI
     /// <remarks>Returns <c>{ success, model_name, installed, descriptor }</c>. <c>descriptor</c> is the engine's
     /// <c>ModelDescriptor</c> wire form, whose <c>$type</c> is <c>image</c> or <c>video</c>. An unknown model, or a family
     /// with no image or video recipe, answers <c>success: false</c> with an <c>error</c>.</remarks>
-    public static async Task<JObject> HartsyInferenceGetModelDefaults(Session session, string model_name)
+    [API.APIDescription("Returns the engine's image or video recipe defaults and whether the checkpoint file exists.",
+        """
+        "success": true, "model_name": "...", "installed": true, "descriptor": { "$type": "image", ... }
+        """)]
+    public static async Task<JObject> HartsyInferenceGetModelDefaults(Session session,
+        [API.APIParameter(ModelNameInput)] string model_name)
     {
         await Task.CompletedTask;
         if (!TryFindModel(session, model_name, out T2IModel model, out JObject error))
@@ -338,7 +373,12 @@ public static partial class HartsyInferenceWebAPI
     /// <summary>POST /API/HartsyInferenceProbeModel: answer "will HartsyInference run this model, and how?"
     /// for a model by name, WITHOUT loading it. Resolves the model's architecture compat class and
     /// reports supported / pending / unsupported with the human-readable reason.</summary>
-    public static async Task<JObject> HartsyInferenceProbeModel(Session session, string model_name)
+    [API.APIDescription("Checks a model's architecture without loading its weights. The state is supported, pending or unsupported.",
+        """
+        "success": true, "model_name": "...", "arch_id": "...", "compat_class": "...", "state": "supported", "reason": "..."
+        """)]
+    public static async Task<JObject> HartsyInferenceProbeModel(Session session,
+        [API.APIParameter(ModelNameInput)] string model_name)
     {
         await Task.CompletedTask;
         if (!TryFindModel(session, model_name, out T2IModel model, out JObject error))
@@ -361,6 +401,13 @@ public static partial class HartsyInferenceWebAPI
     }
 
     /// <summary>POST /API/HartsyInferenceListLoadedPipelines: per-backend resident-model and status snapshot.</summary>
+    [API.APIDescription("Lists each HartsyInference backend's current model, activity and device settings.",
+        """
+        "success": true, "backends": [{
+            "backend_id": 0, "status": "RUNNING", "current_model": "", "compute_backend": "auto", "gpu_id": "0",
+            "text_encoder_gpu_id": "", "vae_gpu_id": "", "cfg_parallel_gpu_id": "", "dit_shard_gpu_id": "", "vram_mode": "Auto", "usages": 0
+        }]
+        """)]
     public static async Task<JObject> HartsyInferenceListLoadedPipelines(Session session)
     {
         await Task.CompletedTask;
@@ -386,6 +433,13 @@ public static partial class HartsyInferenceWebAPI
     }
 
     /// <summary>POST /API/HartsyInferenceGetDeviceInfo: each backend's configured GPU settings and status. Reads configuration only, no hardware probe.</summary>
+    [API.APIDescription("Lists configured devices and backend status without probing hardware.",
+        """
+        "success": true, "devices": [{
+            "backend_id": 0, "compute_backend": "auto", "gpu_id": "0", "text_encoder_gpu_id": "", "vae_gpu_id": "",
+            "cfg_parallel_gpu_id": "", "dit_shard_gpu_id": "", "vram_mode": "Auto", "status": "RUNNING"
+        }]
+        """)]
     public static async Task<JObject> HartsyInferenceGetDeviceInfo(Session session)
     {
         await Task.CompletedTask;
@@ -411,7 +465,12 @@ public static partial class HartsyInferenceWebAPI
     /// <summary>POST /API/HartsyInferenceListGpus: the GPU choices for one Compute Backend value, so the backend card can relist its
     /// GPU field when Compute Backend changes. <c>kind</c> is the kind those choices belong to, with Auto resolved.</summary>
     /// <remarks>Same permission as listing backend types, which already carry these choices for Auto.</remarks>
-    public static async Task<JObject> HartsyInferenceListGpus(Session session, string compute_backend = "auto")
+    [API.APIDescription("Returns the resolved compute backend and matching lists of device values and display names.",
+        """
+        "success": true, "kind": "cuda", "values": ["0"], "names": ["GPU 0: ..."]
+        """)]
+    public static async Task<JObject> HartsyInferenceListGpus(Session session,
+        [API.APIParameter("Compute backend selector. Use auto, cuda, vulkan or cpu.")] string compute_backend = "auto")
     {
         await Task.CompletedTask;
         (string kind, IReadOnlyList<GpuChoices.Choice> choices) = GpuChoices.ForCompute(compute_backend);
@@ -431,7 +490,18 @@ public static partial class HartsyInferenceWebAPI
     /// <param name="model">A Depth Pro 2 catalog id: <c>depthpro2-s</c> (default), <c>-b</c>, <c>-l</c> or <c>-h</c>.</param>
     /// <param name="focal_px">The camera's focal length in pixels; 0 or less lets the model estimate it.</param>
     /// <param name="return_arrays">Also return the float32 depth in metres (<c>depth_f32_base64</c>, row-major, infinite depth stays Infinity) and the validity mask (<c>valid_mask_u8_base64</c>, 1 valid, 0 not).</param>
-    public static async Task<JObject> HartsyInferenceMetricDepth(Session session, string image, string model = "", double focal_px = 0, bool return_arrays = false)
+    [API.APIDescription("Estimates metric depth for one image using installed Depth Pro 2 weights. The last three fields require return_arrays.",
+        """
+        "success": true, "model": "depthpro2-s", "width": 640, "height": 480, "depth_kind": "metric_meters",
+        "focal_px": 500, "focal_given": false, "valid_fraction": 0.98, "min_m": 1, "median_m": 2, "max_m": 10,
+        "elapsed_seconds": 0.5, "depth_image": "data:image/png;base64,...", "depth_image_note": "...",
+        "depth_f32_base64": "...", "valid_mask_u8_base64": "...", "array_shape": [480, 640]
+        """)]
+    public static async Task<JObject> HartsyInferenceMetricDepth(Session session,
+        [API.APIParameter("One image as a base64 data URL.")] string image,
+        [API.APIParameter("Depth Pro 2 catalog ID. Empty selects depthpro2-s.")] string model = "",
+        [API.APIParameter("Camera focal length in pixels. A nonpositive value requests estimation.")] double focal_px = 0,
+        [API.APIParameter("Include base64 row-major float32 depths in metres, a byte mask (1 for valid pixels) and [height, width].")] bool return_arrays = false)
     {
         if (string.IsNullOrWhiteSpace(image))
         {
@@ -516,7 +586,13 @@ public static partial class HartsyInferenceWebAPI
     /// <summary>POST /API/HartsyInferenceClearCache: evict the pipeline cache. <paramref name="backend_id"/>
     /// of -1 clears every HartsyInference backend; otherwise just the matching one. Frees VRAM without
     /// restarting the server.</summary>
-    public static async Task<JObject> HartsyInferenceClearCache(Session session, int backend_id = -1, bool free_system_ram = false)
+    [API.APIDescription("Frees cached pipelines and counts the backends that report releasing memory.",
+        """
+        "success": true, "backends_cleared": 1
+        """)]
+    public static async Task<JObject> HartsyInferenceClearCache(Session session,
+        [API.APIParameter("HartsyInference backend ID. Use -1 for all HartsyInference backends.")] int backend_id = -1,
+        [API.APIParameter("Also request release of system RAM.")] bool free_system_ram = false)
     {
         int cleared = 0;
         foreach ((BackendHandler.T2IBackendData data, SiBackend backend) in EnumerateBackends())
