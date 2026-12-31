@@ -34,9 +34,11 @@ The [first generation guide](docs/guides/02-First-Generation.md) walks through e
 | Disk | Model downloads range from a few GB to dozens of GB. |
 | Network | Needed for the first build and for model downloads. |
 
-Model licenses differ from this extension's license. Check each model's page before you download it or use it commercially. Fibo 2.0 (Bria) and YuE2 are CC-BY-NC-4.0, and Iris-Z and Open Vision Banana carry the FLUX non-commercial licence, so those are for non-commercial use only.
+Model licenses differ from this extension's license. Check each model's page before you download it or use it commercially. DreamLite2 (ByteDance), Fibo 2.0 (Bria) and YuE2 are CC-BY-NC-4.0, and Iris-Z and Open Vision Banana carry the FLUX non-commercial licence, so those are for non-commercial use only.
 
 ## Supported models
+
+**DreamLite2** requires a HartsyInference build with the DreamLite2 recipe. Keep the original `DreamLite2-base` or `DreamLite2-mobile` folder under `Models/Stable-Diffusion` and select its transformer. For a flat download, keep `tokenizer/`, `text_encoder/` and `vae/` beside the selected weights and keep `mobile` in Mobile filenames. Leave sampler, scheduler and sigma shift unset. Swarm's default steps and CFG resolve to 20 and 7.5 for Base or 4 and 1 for Mobile. Leave Mobile's negative prompt empty. Use dimensions divisible by 32.
 
 Support depends on the model family and, for some controls, on the specific checkpoint. SwarmUI only shows controls that the selected model can use.
 

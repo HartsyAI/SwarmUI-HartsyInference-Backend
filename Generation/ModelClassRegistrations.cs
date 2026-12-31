@@ -40,6 +40,9 @@ public static class ModelClassRegistrations
     /// <summary>F-Lite compat + model class ID.</summary>
     public const string FLiteCompatClassId = "f-lite";
 
+    /// <summary>ByteDance DreamLite2 Base and Mobile.</summary>
+    public const string DreamLite2CompatClassId = "dreamlite2";
+
     /// <summary>Iris-Z compat class ID (Sperid Labs' FLUX.2 fine-tunes that generate images and depth).</summary>
     public const string IrisZCompatClassId = "iris-z";
 
@@ -67,6 +70,7 @@ public static class ModelClassRegistrations
         RegisterMovieRoll();
         // MusicGen and YuE belong to AudioLab, not SwarmUI-native music classes. Core owns ace-step-1_5 and minimax-music-3.
         RegisterFLite();
+        RegisterDreamLite2();
         RegisterIrisZ();
         RegisterOpenVisionBanana();
         RegisterMing02();
@@ -223,6 +227,21 @@ public static class ModelClassRegistrations
             StandardWidth = 832,
             StandardHeight = 480,
             IsThisModelOfClass = (model, header) => LongCatAvatarResolver.IsAvatarDitFile(model?.RawFilePath),
+        });
+    }
+
+    private static void RegisterDreamLite2()
+    {
+        T2IModelCompatClass compat = T2IModelClassSorter.RegisterCompat(new() { ID = DreamLite2CompatClassId, ShortCode = "DL2", LorasTargetTextEnc = false });
+        T2IModelClassSorter.Register(new T2IModelClass
+        {
+            ID = DreamLite2CompatClassId,
+            CompatClass = compat,
+            Name = "DreamLite2",
+            StandardWidth = 1024,
+            StandardHeight = 1024,
+            IsThisModelOfClass = (model, header) =>
+                header is not null && header.ContainsKey("dl2_patch_embed.weight") && header.ContainsKey("dl2_unpatch.weight"),
         });
     }
 

@@ -627,8 +627,18 @@ public sealed class OvbResolverTests
     {
         OvbResolver.Schedule schedule = Schedule(20, 7);
         Assert.Equal((28, 3.5), (schedule.Steps, schedule.Cfg));
-        Assert.Equal("Open Vision Banana runs at its release settings, replacing SwarmUI's defaults: Steps 20 -> 28, CFG Scale 7 -> 3.5. Set another value to override.",
+        Assert.Equal("Using model defaults in place of SwarmUI's defaults: Steps 20 -> 28, CFG Scale 7 -> 3.5.",
             schedule.Note);
+    }
+
+    [Fact]
+    public void DreamLite2UsesTheSelectedRecipeDefaults()
+    {
+        OvbResolver.Schedule mobile = Schedule(20, 7, 4, 1);
+        OvbResolver.Schedule baseModel = Schedule(20, 7, 20, 7.5);
+        Assert.Equal((4, 1d), (mobile.Steps, mobile.Cfg));
+        Assert.Equal((20, 7.5), (baseModel.Steps, baseModel.Cfg));
+        Assert.DoesNotContain("Banana", mobile.Note);
     }
 
     [Fact]

@@ -64,6 +64,7 @@ public static class ModelSupport
         ["zeta-chroma"] = new("zeta-chroma", Kind.Image),
         ["auraflow-v1"] = new("auraflow", Kind.Image),
         [ModelClassRegistrations.FLiteCompatClassId] = new("f-lite", Kind.Image),
+        [ModelClassRegistrations.DreamLite2CompatClassId] = new("dreamlite2", Kind.Image),
         ["ideogram-4"] = new("ideogram4", Kind.Image),
         ["boogu"] = new("boogu", Kind.Image),
         ["ernie-image"] = new("ernie-image", Kind.Image),

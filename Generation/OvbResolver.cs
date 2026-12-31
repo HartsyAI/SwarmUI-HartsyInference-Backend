@@ -585,8 +585,8 @@ public static class OvbResolver
             .Select(s => FormattableString.Invariant($"{s.Name} {s.Requested} -> {s.ModelDefault}"))];
         return replaced.Count == 0
             ? null
-            : "Open Vision Banana runs at its release settings, replacing SwarmUI's defaults: " + string.Join(", ", replaced)
-                + ". Set another value to override.";
+            : "Using model defaults in place of SwarmUI's defaults: " + string.Join(", ", replaced)
+                + ".";
     }
 
     private static bool Same(double value, double? other) => other is double number && Math.Abs(value - number) <= 1e-6;
