@@ -534,10 +534,10 @@ const HartsyEditPreview = {
 };
 
 featureSetChangers.push(() => {
-    // API-Backends owns this namespace. Its models have no local recipe, even with a familiar compat class.
+    // API-Backends and AudioLab own these selectors, even when the compat class is familiar.
     // Keep running the cleanup below so leaving a local model clears its gates, defaults and preview.
-    let hosted = currentModelHelper.curModel?.startsWith('API Models/');
-    let hartsyUp = !hosted && currentBackendFeatureSet.includes('hartsyinference');
+    let external = currentModelHelper.curModel?.startsWith('API Models/') || currentModelHelper.curModel?.startsWith('Audio Models/');
+    let hartsyUp = !external && currentBackendFeatureSet.includes('hartsyinference');
     let compat = hartsyUp ? currentModelHelper.curCompatClass : null;
     let modelFeatures = hartsyUp ? HartsyModelFeatures.get(currentModelHelper.curModel, currentModelHelper.curArch) : null;
     if (hartsyUp && compat && !modelFeatures) {
@@ -550,7 +550,7 @@ featureSetChangers.push(() => {
     HartsyModelDefaults.showPlaceholders(defaults);
     HartsyCoreGating.apply(compat, !hasAnyComfyBackend(), modelFeatures);
     let modelInfo = hartsyUp ? HartsyModelFeatures.info(currentModelHelper.curModel, currentModelHelper.curArch) : null;
-    let active = hosted ? [] : HartsyParamConfig.activeFlags(currentModelHelper.curCompatClass, currentModelHelper.curModel, modelFeatures, modelInfo);
+    let active = external ? [] : HartsyParamConfig.activeFlags(currentModelHelper.curCompatClass, currentModelHelper.curModel, modelFeatures, modelInfo);
     HartsyEditPreview.refresh(active.includes('hartsy_bernini'));
     let inactive = HartsyParamConfig.allFlags.filter(f => !active.includes(f));
     return [active, inactive];

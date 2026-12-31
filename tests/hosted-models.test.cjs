@@ -4,7 +4,7 @@ const { test } = require('node:test');
 const { join } = require('node:path');
 const { chromium } = require('playwright-core');
 
-test('Hosted selections skip local recipe requests and release local controls', async t => {
+test('Hosted and AudioLab selections skip local recipe requests and release local controls', async t => {
     const browser = await chromium.launch();
     t.after(() => browser.close());
     const page = await browser.newPage();
@@ -46,5 +46,6 @@ test('Hosted selections skip local recipe requests and release local controls', 
     assert.equal(resolved.gate, '__hartsy_unsupported__');
     assert.deepEqual(await select('API Models/Fal/Kling/kling-4.5-preview-t2v', 'fal_api'), hosted);
     assert.deepEqual(await select('API Models/Other/iris-z', 'stable-diffusion'), hosted);
+    assert.deepEqual(await select('Audio Models/GroovaMusic/groovamusic', 'groovamusic_music'), hosted);
     assert.deepEqual(await select(local, 'wan'), resolved);
 });
