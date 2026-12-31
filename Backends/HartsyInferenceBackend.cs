@@ -970,13 +970,15 @@ public partial class HartsyInferenceBackend : AbstractT2IBackend
         return [.. output.Images.Select(image => RgbToImage.FromHwcRgb(image.Rgb, image.Width, image.Height))];
     }
 
-    /// <summary>Sets Open Vision Banana's steps and CFG on the request's own parameters: the engine descriptor's release settings (28
-    /// steps, CFG 3.5; the release's when the descriptor is unavailable) where the request is still at SwarmUI's generic defaults,
-    /// else the user's. Written back so the saved image's metadata shows the values that ran; a second call then finds them
-    /// already set, so the note is logged once per request.</summary>
-    private static void ApplyOvbSchedule(T2IParamInput input, ModelSupport.Family family)
+    /// <summary>Replace Swarm defaults with the recipe's steps and CFG before saving generation metadata.</summary>
+    private static void ApplyRecipeSchedule(T2IParamInput input, ModelSupport.Family family)
     {
         ImageDefaults defaults = (ModelSupport.Describe(input.Get(T2IParamTypes.Model), family) as ImageModelDescriptor)?.Defaults;
+        // Only Open Vision Banana has fallback values when its descriptor is unavailable.
+        if (defaults is null && family.Id == ModelClassRegistrations.DreamLite2CompatClassId)
+        {
+            return;
+        }
         OvbResolver.ApplySchedule(
             NullableInt(input, T2IParamTypes.Steps), input.TryGet(T2IParamTypes.CFGScale, out double cfg) ? cfg : null,
             SwarmDefaultOf(T2IParamTypes.Steps.Type), SwarmDefaultOf(T2IParamTypes.CFGScale.Type), defaults?.Steps, defaults?.CfgScale,
@@ -1720,10 +1722,12 @@ public partial class HartsyInferenceBackend : AbstractT2IBackend
         IReadOnlyList<ControlNetConditioning> controlNets = BuildControlNets(input, out List<(int Index, string UnionType)> unionTypes);
         // Open Vision Banana reads the Init Image only as a reference: engines before HartsyInference#1508 drop one sent under 'auto'.
         bool ovb = ModelSupport.IsOvb(input.Get(T2IParamTypes.Model));
-        if (ovb)
+        bool dreamLite = family.Id == ModelClassRegistrations.DreamLite2CompatClassId;
+        if (ovb || dreamLite)
         {
-            ApplyOvbSchedule(input, family);
+            ApplyRecipeSchedule(input, family);
         }
+        string scheduler = input.Get(ComfyUIBackendExtension.SchedulerParam, null);
         string initMode = OvbResolver.InitImageMode(ovb, input.Get(HartsyInference.InitImageModeParam, "auto"));
         long seed = input.Get(T2IParamTypes.Seed, -1L);
         ImageRequest request = new ImageRequest
@@ -1746,7 +1750,8 @@ public partial class HartsyInferenceBackend : AbstractT2IBackend
             // Comfy's Sampler and Scheduler are two orthogonal selections; the Engine combines them (dpmpp_2m + karras gives dpmpp_2m_karras).
             // ValidateSamplingChoice refuses unsupported values before generation, so the request can route to Comfy.
             Sampler = input.Get(ComfyUIBackendExtension.SamplerParam, null),
-            Scheduler = input.Get(ComfyUIBackendExtension.SchedulerParam, null),
+            // Swarm's identity schedule is implicit for DreamLite2's fixed Euler solver.
+            Scheduler = dreamLite && string.Equals(scheduler, "normal", StringComparison.OrdinalIgnoreCase) ? null : scheduler,
             SigmaShift = input.TryGet(T2IParamTypes.SigmaShift, out double shift) ? shift : null,
             EndStepsEarly = input.TryGet(T2IParamTypes.EndStepsEarly, out double endEarly) ? endEarly : null,
             InstructPix2PixCfg = input.TryGet(T2IParamTypes.IP2PCFG2, out double ip2p) ? ip2p : null,
