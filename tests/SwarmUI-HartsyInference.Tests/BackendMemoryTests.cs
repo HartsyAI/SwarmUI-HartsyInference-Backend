@@ -16,6 +16,20 @@ namespace SwarmUI_HartsyInference.Tests;
 public sealed class BackendMemoryTests
 {
     [Fact]
+    public void ImageRetentionFollowsTheEffectiveFreeAfterGenerationSetting()
+    {
+        VramPolicy maximum = VramPolicy.For(VramTier.Maximum);
+        Assert.Equal("unload", BackendMemory.ImageRetention(maximum, null).Retention);
+        Assert.Equal("unload", BackendMemory.ImageRetention(null, new() { Tier = VramTier.Maximum }).Retention);
+        Assert.Equal("unload", BackendMemory.ImageRetention(null, new() { FreeAfterGeneration = LeverState.On }).Retention);
+        Assert.Null(BackendMemory.ImageRetention(null, null));
+        Assert.Null(BackendMemory.ImageRetention(VramPolicy.For(VramTier.Aggressive), null));
+        Assert.Null(BackendMemory.ImageRetention(maximum, new() { Tier = VramTier.Auto }));
+        Assert.Null(BackendMemory.ImageRetention(maximum, new() { FreeAfterGeneration = LeverState.Off }));
+        Assert.Null(BackendMemory.ImageRetention(maximum, new() { KeepResident = LeverState.On }));
+    }
+
+    [Fact]
     public void CleanupCannotOverlapGenerationOrOtherCleanup()
     {
         using SemaphoreSlim gate = new(1, 1);

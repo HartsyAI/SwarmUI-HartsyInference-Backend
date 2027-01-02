@@ -16,6 +16,15 @@ namespace Hartsy.Extensions.HartsyInferenceBackend.Generation;
 /// unit parsing and resource admission belong to the engine.</summary>
 internal static class BackendMemory
 {
+    /// <summary>Ask the engine to release the image pipeline at its last lease. The recipe lever alone
+    /// cannot evict cached pipelines for models such as SD 1.5.</summary>
+    internal static MemoryPolicy ImageRetention(VramPolicy backend, VramOverrides request)
+    {
+        VramPolicy effective = VramPolicyResolver.Apply(backend ?? VramPolicy.For(VramTier.Auto), request);
+        return effective.FreeAfterGeneration == LeverState.On && request?.KeepResident != LeverState.On
+            ? new MemoryPolicy { Retention = "unload" } : null;
+    }
+
     /// <summary>Idle and explicit cleanup must never sweep device allocations while a job owns them.</summary>
     internal static bool TryRelease(SemaphoreSlim generation, Func<bool> release)
     {

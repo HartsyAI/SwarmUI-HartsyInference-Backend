@@ -102,7 +102,7 @@ Most people only need the defaults. The card groups its settings into **Basics**
 | --- | --- | --- |
 | Compute Backend | Auto | Picks CUDA, Vulkan, or CPU. Only options the machine can actually use are listed. |
 | GPU | `0` | The GPU this backend uses, listed by name. Run one backend per GPU. |
-| VRAM Mode | Auto | How hard the engine works to fit models into GPU memory. Auto only saves memory when a model needs it. |
+| VRAM Mode | Auto | How hard the engine works to fit models into GPU memory. Auto only saves memory when a model needs it. Maximum releases the image pipeline after its last use so a chat model can use the GPU. This may make the next image slower. To keep it loaded, turn on **VRAM Keep Models Resident** or turn off **VRAM Free After Generation**. |
 | Previews | On | Shows a preview image while a generation runs. |
 | Queue Size (Advanced) | `1` | How many more generations may wait on this backend while it is busy. |
 | Engine Updates (Advanced) | Don't update | Keeps engine updates manual. |

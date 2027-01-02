@@ -314,6 +314,7 @@ public partial class HartsyInferenceBackend : AbstractT2IBackend
     /// <remarks>Volatile: <see cref="PreprocessBackend"/> reads it under its own lock while Init writes it unlocked. Init completes before any generation.</remarks>
     private volatile string _resolvedComputeSelector;
     private volatile MemoryPolicy _memoryPolicy;
+    private volatile VramPolicy _vramPolicy;
 
     private MemoryPolicy ConfiguredMemory() => Settings is null ? null : BackendMemory.Create(
         Settings.AllowedDevices, Settings.AllowMultiGpu, Settings.AllowCpuOffload, Settings.AllowStorageOffload,
@@ -512,6 +513,7 @@ public partial class HartsyInferenceBackend : AbstractT2IBackend
             // The RESOLVED kind, not the raw setting: BackendFactory.Create would re-resolve 'auto' cheaply and could build a device the probe rejected.
             _engine = BackendMemory.CreateEngine(engineSelector, engineOptions, BackendFactory.Validate);
             _memoryPolicy = memory;
+            _vramPolicy = vramPolicy;
             _resolvedComputeSelector = engineSelector;
             // Asked, not assumed: a selector with no ordinal lets the engine rank devices, so only this call knows the card.
             // It also builds the backend, so an unusable explicit selector fails here.
@@ -1730,6 +1732,7 @@ public partial class HartsyInferenceBackend : AbstractT2IBackend
         string scheduler = input.Get(ComfyUIBackendExtension.SchedulerParam, null);
         string initMode = OvbResolver.InitImageMode(ovb, input.Get(HartsyInference.InitImageModeParam, "auto"));
         long seed = input.Get(T2IParamTypes.Seed, -1L);
+        VramOverrides vram = MapVramOverrides(input);
         ImageRequest request = new ImageRequest
         {
             Prompt = prompt,
@@ -1787,7 +1790,8 @@ public partial class HartsyInferenceBackend : AbstractT2IBackend
             Regional = BuildRegional(input, prompt),
             VariationSeed = BuildVariationSeed(input),
             Extra = BuildImageExtra(input, family, initImage, unionTypes),
-            Vram = MapVramOverrides(input),
+            Vram = vram,
+            Memory = BackendMemory.ImageRetention(_vramPolicy, vram),
         };
         return request;
     }
